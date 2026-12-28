@@ -10,11 +10,13 @@ This demo is not connected to any club, league or player.
 
 ## Start it
 
-You need a Mac with Apple silicon and JDK 25:
+You need a Mac with Apple silicon and [JBang](https://www.jbang.dev). Nothing has to be cloned:
 
 ```bash
-./run.sh
+jbang freeze-the-goal@kotselidis/freeze-the-goal
 ```
+
+JBang fetches JDK 25 if you do not have it, and TornadoVM comes from Maven Central. In a clone of this repository, `./run.sh` builds with Maven instead, with JDK 25.
 
 When it is ready, open http://localhost:8300. Close the page and the server stops too. `KEEP=true` keeps it running, `PORT` changes the port.
 

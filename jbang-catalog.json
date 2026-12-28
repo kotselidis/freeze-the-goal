@@ -1,0 +1,10 @@
+{
+  "catalogs": {},
+  "aliases": {
+    "freeze-the-goal": {
+      "script-ref": "FreezeTheGoal.java",
+      "description": "A goal from a real match, frozen in time: move a defender, and the GPU plays thousands of possible futures. Quarkus, TornadoVM, jitNN"
+    }
+  },
+  "templates": {}
+}
