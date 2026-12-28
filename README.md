@@ -39,24 +39,22 @@ The tests compare the GPU with the same futures in plain Java.
 ## What it cannot do
 
 - The players in the futures are simple. How likely a shot is a goal is fitted to 130 shots in seven matches. How the players decide is fitted to the first half of another match, and to how often passes in six matches lead to a shot.
-- Use it to compare and discuss, not as a judgement of a player.
+- There are no high balls in the futures, no rebounds and no fouls, and it does not know what a player could see.
+- Use it to replay and discuss a goal, not as advice for a coach or a judgement of a player.
 
 ## How good are the chances?
 
-They were compared with a whole match, VfL Bochum against Bayer 04 Leverkusen, at 520 moments with the ball in the other half:
+They were compared with six whole matches, at 3,009 moments with the ball in the other half. The positions in these matches were not used to fit the players, only how often their passes lead to a shot.
 
 | | A shot within 9 seconds |
 |---|---|
-| The futures say | 12 % |
-| In reality, without losing the ball | 9 % |
-| In reality, also after winning it back | 13 % |
+| The futures say | 10 % |
+| In reality, without losing the ball | 12 % |
+| In reality, also after winning it back | 14 % |
 
-- On average that fits. But when the futures see much danger, they see too much: where they say 58 %, it was 35 %.
-- They were not proven better at telling dangerous moments from harmless ones than a simple rule that only knows where the ball is. In the second half, which was not used for fitting, only 4 attacks ended in a shot without losing the ball. That is too few to decide it.
-- "Find the best change" depends on how the players decide: other plausible numbers suggested another defender at the same moment. Take it as an idea to discuss.
-- Leverkusen had only ten players after seven minutes, so this match is not a typical one.
-
-- There are no high balls in the futures, no rebounds and no fouls, and it does not know what a player could see.
+- On average that is close. But when the futures see much danger, they see too much: where they say 76 %, it was 41 %.
+- They are worse at telling dangerous moments from harmless ones than a simple rule that only knows where the ball is: 0.71 against 0.77, where 0.5 is guessing and 1 is perfect. The best of 1,500 other ways to play was also worse than the rule.
+- So it is not shown that moving a defender changes the real chance as the demo says. "Find the best change" finds the best change in the simulated futures only.
 
 ## Data
 
