@@ -43,6 +43,8 @@ final class Lab implements AutoCloseable {
     }
 
     final Clip clip;
+    /** How the players decide: fitted to the first half of a match, and to how often passes in six others lead to a shot. */
+    final FloatArray habits = FloatArray.fromElements(0.038f, 20.4f, 0.378f, 0.498f, 0.366f, 1.63f, 0.697f);
     final FloatArray moments;
     private final FloatArray moved = new FloatArray(3 * Futures.PLAYERS), cases = new FloatArray(CASES * Futures.CASE);
     private final IntArray size = new IntArray(2), counts = new IntArray(CASES * Futures.ENDS);
@@ -50,11 +52,16 @@ final class Lab implements AutoCloseable {
     double ms; // that the last million needed
 
     Lab(Clip clip) {
+        this(clip, clip.moments());
+    }
+
+    /** @param moments also of another match */
+    Lab(Clip clip, FloatArray moments) {
         this.clip = clip;
-        moments = clip.moments();
-        var graph = new TaskGraph("lab").transferToDevice(DataTransferMode.FIRST_EXECUTION, moments, counts).transferToDevice(DataTransferMode.EVERY_EXECUTION, moved, cases, size)
+        this.moments = moments;
+        var graph = new TaskGraph("lab").transferToDevice(DataTransferMode.FIRST_EXECUTION, moments, counts).transferToDevice(DataTransferMode.EVERY_EXECUTION, moved, cases, habits, size)
                 .task("clear", Futures::clear, new KernelContext(), counts, CASES * Futures.ENDS)
-                .task("play", Futures::play, new KernelContext(), moments, moved, cases, size, counts)
+                .task("play", Futures::play, new KernelContext(), moments, moved, cases, habits, size, counts)
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, counts);
         var grids = new GridScheduler();
         grid(grids, "lab.clear", CASES * Futures.ENDS);
@@ -185,7 +192,7 @@ final class Lab implements AutoCloseable {
         set(moves);
         set(0, new Try(frame, -1, 0, 0, true));
         var film = new FloatArray(Futures.STEPS * (2 * Futures.PLAYERS + 2));
-        int end = Futures.future(moments, moved, cases, 0, sample, film, 1);
+        int end = Futures.future(moments, moved, cases, habits, 0, sample, film, 1);
         return new Film(new String[] {"GOAL", "SHOT", "LOST", "NOTHING"}[end], film.toHeapArray());
     }
 

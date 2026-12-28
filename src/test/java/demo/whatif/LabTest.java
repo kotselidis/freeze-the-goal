@@ -37,7 +37,7 @@ class LabTest {
                 lab.set(0, new Lab.Try(f, -1, 0, 0, false));
                 var none = new FloatArray(3 * Futures.PLAYERS);
                 long[] ends = new long[Futures.ENDS];
-                IntStream.range(0, many).parallel().map(i -> Futures.future(lab.moments, none, lab.cases(), 0, i, lab.moments, 0)).boxed().toList().forEach(e -> ends[e]++);
+                IntStream.range(0, many).parallel().map(i -> Futures.future(lab.moments, none, lab.cases(), lab.habits, 0, i, lab.moments, 0)).boxed().toList().forEach(e -> ends[e]++);
                 double goal = ends[0] / (double) many, shot = (ends[0] + ends[1]) / (double) many;
                 System.out.printf("%4.1f s: goal %.1f %% on the GPU, %.1f %% in Java; shot %.0f %%, %.0f %%%n", f / 25.0, 100 * gpu.goal(), 100 * goal, 100 * gpu.shot(), 100 * shot);
                 assertEquals(goal, gpu.goal(), 5 * Math.sqrt(goal / many) + 1e-4);
