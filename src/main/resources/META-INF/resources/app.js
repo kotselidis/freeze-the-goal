@@ -81,18 +81,18 @@ function field() {
   pen.strokeStyle = INK; pen.lineWidth = 2; pen.strokeRect(sx(52.5), sy(-3.66), 2 * scale, 7.32 * scale)
 }
 
-function map() { // where he should stand: the brighter, the fewer goals
+function map() { // where he should stand: the brighter, the more often the defenders win the ball
   if (!places || places.who !== who || playing || film) return
-  const g = places.places.map(p => p.goal), low = Math.min(...g), most = Math.max(...g)
+  const g = places.places.map(p => p.won), low = Math.min(...g), most = Math.max(...g)
   const s = scale * 1.02
   for (const p of places.places) {
-    pen.fillStyle = SAFE; pen.globalAlpha = 0.03 + 0.62 * ((most - p.goal) / Math.max(1e-6, most - low)) ** 1.6
+    pen.fillStyle = SAFE; pen.globalAlpha = 0.03 + 0.62 * ((p.won - low) / Math.max(1e-6, most - low)) ** 1.6
     pen.fillRect(sx(p.x) - s / 2, sy(p.y) - s / 2, s, s)
   }
   pen.globalAlpha = 1
-  const best = places.places[g.indexOf(low)]
+  const best = places.places[g.indexOf(most)]
   pen.strokeStyle = SAFE; pen.lineWidth = 1.5; pen.beginPath(); pen.arc(sx(best.x), sy(best.y), 1.5 * scale, 0, 7); pen.stroke()
-  return () => text("The brighter, the fewer goals if he stands there", sx(X(who, frame)), sy(Y(who, frame)) + 9.4 * scale, SAFE, 13)
+  return () => text("Brighter: they win the ball more often", sx(X(who, frame)), sy(Y(who, frame)) + 9.4 * scale, SAFE, 13)
 }
 function text(t, x, y, colour = INK, size = 13, align = 'center', weight = 500) {
   pen.font = `${weight} ${size}px "Helvetica Neue", Helvetica, Arial, sans-serif`; pen.textAlign = align; pen.textBaseline = 'middle'
@@ -194,8 +194,8 @@ function panel() {
   const own = moves.size > 0 && !playing, i = Math.min(match.grew.length - 1, Math.max(0, Math.round((frame - match.won) / match.every)))
   const was = !playing && chances ? chances.was : match.grew[i], now = own && chances ? chances.now : was
   $('numbers').classList.toggle('changed', own)
-  $('was').textContent = own ? percent(was.goal) : ''; $('arrow').hidden = !own; $('now').textContent = percent(now.goal)
-  $('shots').textContent = own ? `Chance of a shot: ${percent(was.shot)} → ${percent(now.shot)}` : `Chance of a shot: ${percent(now.shot)}`
+  $('was').textContent = own ? percent(was.won) : ''; $('arrow').hidden = !own; $('now').textContent = percent(now.won)
+  $('shots').textContent = `Chance of a goal, as it was: ${percent(was.goal)}`
   $('play').textContent = playing ? 'Freeze' : 'Play'
   $('undo').disabled = !moves.size; $('fix').disabled = $('film').disabled = playing || searching || frame > last(); $('fix').textContent = searching ? 'Searching…' : 'Find the best change'
   $('film').textContent = film ? 'Play another future' : 'Play one possible future'

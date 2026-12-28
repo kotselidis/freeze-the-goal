@@ -53,17 +53,22 @@ class LabTest {
         var clip = new Clip("koeln-bayern");
         try (var lab = new Lab(clip)) {
             for (int f : new int[] {100, 160, 241, 270}) {
-                double was = lab.compare(f, List.of()).get(1).goal();
+                double was = lab.compare(f, List.of()).get(1).won();
                 var fix = lab.best(f, List.of());
-                double now = lab.compare(f, List.of(new Move(fix.player(), fix.x(), fix.y()))).get(1).goal();
-                System.out.printf("%4.1f s: number %d, %.1f m: %.2f %% instead of %.2f %%%n", f / 25.0, clip.data.players().get(fix.player()).number(), fix.far(), 100 * now, 100 * was);
-                assertTrue(now < was);
+                double now = lab.compare(f, List.of(new Move(fix.player(), fix.x(), fix.y()))).get(1).won();
+                System.out.printf("%4.1f s: number %d, %.1f m: the defenders win the ball %.1f %% of the time instead of %.1f %%%n", f / 25.0, clip.data.players().get(fix.player()).number(), fix.far(), 100 * now, 100 * was);
+                assertTrue(now > was);
                 double bx = clip.ball(0, f), by = clip.ball(1, f);
                 var late = IntStream.range(1, Futures.DEFENDERS).boxed().sorted(Comparator.comparingDouble(p -> Math.hypot(clip.x(p, f) - bx, clip.y(p, f) - by))).limit(4)
-                        .map(p -> new Move(p, clip.x(p, f) - 8, clip.y(p, f))).toList();
-                assertTrue(lab.compare(f, late).get(1).goal() > was, "with four defenders 8 m too far forward there are more goals");
+                        .map(p -> new Move(p, bx + (clip.x(p, f) - bx) * away(clip, p, f), by + (clip.y(p, f) - by) * away(clip, p, f))).toList();
+                assertTrue(lab.compare(f, late).get(1).won() < was, "with four defenders 8 m further from the ball they win it less often");
             }
         }
+    }
+
+    private static double away(Clip clip, int p, int f) {
+        double far = Math.hypot(clip.x(p, f) - clip.ball(0, f), clip.y(p, f) - clip.ball(1, f));
+        return (far + 8) / far;
     }
 
     @Test

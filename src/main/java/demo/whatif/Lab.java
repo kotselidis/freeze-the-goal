@@ -30,16 +30,16 @@ final class Lab implements AutoCloseable {
     record Try(int frame, int who, double x, double y, boolean changed) {
     }
 
-    /** @param goal,shot parts of the futures with a goal, and with any shot */
-    record Chance(double goal, double shot) {
+    /** @param goal,shot within 9 seconds @param won the defenders win the ball within 4 seconds, or it goes out @param box the attackers have the ball in the box within 4 seconds, or shoot */
+    record Chance(double goal, double shot, double won, double box) {
     }
 
-    /** A place for a player, and how likely a goal is if he stands there. */
-    record Place(double x, double y, double goal) {
+    /** A place for a player, and how likely the defenders soon win the ball if he stands there. */
+    record Place(double x, double y, double won) {
     }
 
     /** The best single change. @param far how far away, in m */
-    record Fix(int player, double x, double y, double far, double goal) {
+    record Fix(int player, double x, double y, double far, double won) {
     }
 
     record Film(String end, float[] places) {
@@ -50,7 +50,7 @@ final class Lab implements AutoCloseable {
     final FloatArray moments;
     private final FloatArray moved = new FloatArray(3 * Futures.PLAYERS), cases = new FloatArray(CASES * Futures.CASE);
     private final IntArray size = new IntArray(2);
-    private final FloatArray ends = new FloatArray(2 * FUTURES);
+    private final FloatArray ends = new FloatArray(Futures.ENDS * FUTURES);
     private final TornadoExecutionPlan plan;
     double ms; // that the last futures needed
 
@@ -111,14 +111,20 @@ final class Lab implements AutoCloseable {
         ms = (System.nanoTime() - start) / 1e6;
         var all = new ArrayList<Chance>();
         for (int i = 0; i < tries.size(); i++) {
-            double shots = 0, goals = 0;
-            for (int k = 0; k < each; k++) {
-                shots += ends.get(2 * (k * tries.size() + i));
-                goals += ends.get(2 * (k * tries.size() + i) + 1);
-            }
-            all.add(new Chance(goals / each, shots / each));
+            all.add(mean(ends, i, tries.size(), each));
         }
         return all;
+    }
+
+    /** Of every so many futures. */
+    private static Chance mean(FloatArray ends, int first, int every, int many) {
+        double[] sum = new double[Futures.ENDS];
+        for (int k = 0; k < many; k++) {
+            for (int e = 0; e < Futures.ENDS; e++) {
+                sum[e] += ends.get(Futures.ENDS * (k * every + first) + e) / many;
+            }
+        }
+        return new Chance(sum[0], sum[1], sum[2], sum[3]);
     }
 
     /** As it was, and with the changes. */
@@ -152,7 +158,7 @@ final class Lab implements AutoCloseable {
             double sum = 0, weight = 0;
             for (int k = 0; k < tries.size(); k++) {
                 double dx = tries.get(i).x - tries.get(k).x, dy = tries.get(i).y - tries.get(k).y, w = Math.exp(-(dx * dx + dy * dy) / 2.5);
-                sum += w * chances.get(k).goal;
+                sum += w * chances.get(k).won;
                 weight += w;
             }
             all.add(new Place(tries.get(i).x, tries.get(i).y, sum / weight));
@@ -181,15 +187,17 @@ final class Lab implements AutoCloseable {
         for (int i = 0; i < tries.size(); i++) {
             order.add(i);
         }
-        order.sort((a, b) -> Double.compare(chances.get(a).goal, chances.get(b).goal));
-        var few = order.subList(0, 12).stream().map(tries::get).toList(); // and these again, more exactly, or the luckiest would win
+        order.sort((a, b) -> Double.compare(chances.get(b).won, chances.get(a).won));
+        var few = new ArrayList<>(order.subList(0, 15).stream().map(tries::get).toList()); // and these again, more exactly, or the luckiest would win
+        few.add(new Try(frame, -1, 0, 0, true));
         var again = play(moves, few);
+        double risk = again.getLast().goal * 1.05; // he must not leave the goal open for it
         int best = 0;
-        for (int i = 1; i < few.size(); i++) {
-            best = again.get(i).goal < again.get(best).goal ? i : best;
+        for (int i = 1; i < few.size() - 1; i++) {
+            best = again.get(i).goal <= risk && (again.get(best).goal > risk || again.get(i).won > again.get(best).won) ? i : best;
         }
         var t = few.get(best);
-        return new Fix(t.who, t.x, t.y, Math.hypot(t.x - clip.x(t.who, frame), t.y - clip.y(t.who, frame)), again.get(best).goal);
+        return new Fix(t.who, t.x, t.y, Math.hypot(t.x - clip.x(t.who, frame), t.y - clip.y(t.who, frame)), again.get(best).won);
     }
 
     /** One of the futures, to look at. */
@@ -207,9 +215,9 @@ final class Lab implements AutoCloseable {
 
     /** The same in Java. */
     Chance inJava(int i, int many) {
-        var ends = new FloatArray(2 * many);
-        IntStream.range(0, many).parallel().forEach(k -> Futures.future(moments, moved, cases, brain, i, k, ends, 2 * k, 0));
-        return new Chance(IntStream.range(0, many).mapToDouble(k -> ends.get(2 * k + 1)).sum() / many, IntStream.range(0, many).mapToDouble(k -> ends.get(2 * k)).sum() / many);
+        var ends = new FloatArray(Futures.ENDS * many);
+        IntStream.range(0, many).parallel().forEach(k -> Futures.future(moments, moved, cases, brain, i, k, ends, Futures.ENDS * k, 0));
+        return mean(ends, 0, 1, many);
     }
 
     String gpu() {

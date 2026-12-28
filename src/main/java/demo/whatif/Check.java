@@ -16,11 +16,14 @@ final class Check {
     private Check() {
     }
 
+    /** What is asked at each moment. */
+    private static final String[] ASKED = {"a shot within 9 seconds", "the defenders win the ball within 4 seconds", "in the box or a shot within 4 seconds"};
+
     static void check(List<Tracking> matches) throws Exception {
         List<double[]> places = new ArrayList<>();
         List<Integer> of = new ArrayList<>(), block = new ArrayList<>();
-        List<Boolean> real = new ArrayList<>();
-        List<Double> says = new ArrayList<>(), swapped = new ArrayList<>(), goals = new ArrayList<>();
+        var tests = new ArrayList<Tracking.Test>();
+        List<Lab.Chance> says = new ArrayList<>(), swapped = new ArrayList<>();
         double[] actions = new double[6];
         for (int out = 0; out < matches.size(); out++) {
             var test = matches.get(out);
@@ -37,43 +40,50 @@ final class Check {
                     moments.set((many + i) * Futures.MOMENT + k, o[k]);
                 }
                 places.add(place(m[4 * N], m[4 * N + 1]));
-                real.add(test.tests.get(i).shot());
                 of.add(out);
                 block.add(out * 100_000 + test.tests.get(i).frame() / 500);
             }
+            tests.addAll(test.tests);
             int each = Lab.FUTURES / 1024;
             try (var lab = new Lab(new Clip("koeln-bayern"), moments, brain)) {
                 for (int from = 0; from < 2 * many; from += each) {
-                    var tries = IntStream.range(from, Math.min(2 * many, from + each)).mapToObj(i -> new Lab.Try(i, -1, 0, 0, false)).toList();
-                    var chances = lab.play(List.of(), tries);
-                    for (int i = 0; i < tries.size(); i++) {
-                        (from + i < many ? says : swapped).add(chances.get(i).shot());
-                        if (from + i < many) {
-                            goals.add(chances.get(i).goal());
-                        }
+                    var chances = lab.play(List.of(), IntStream.range(from, Math.min(2 * many, from + each)).mapToObj(i -> new Lab.Try(i, -1, 0, 0, false)).toList());
+                    for (int i = 0; i < chances.size(); i++) {
+                        (from + i < many ? says : swapped).add(chances.get(i));
                     }
                 }
             }
-            int start = says.size() - many;
             next(test, other, brain, actions);
-            double said = says.subList(start, says.size()).stream().mapToDouble(d -> d).average().orElseThrow();
-            System.out.printf("%s: the futures say %.1f %%, real %.1f %%%n", test.name, 100 * said, 100.0 * test.tests.stream().filter(Tracking.Test::shot).count() / many);
         }
-        double[] p = says.stream().mapToDouble(d -> d).toArray(), s = swapped.stream().mapToDouble(d -> d).toArray(), rule = rule(places, real, of);
+        System.out.printf("What the player on the ball does next, %.0f times: loss %.4f, with other defenders %.4f. When he loses the ball: chance %.3f, with other defenders %.3f, usually %.3f%n", actions[0], actions[1] / actions[0], actions[2] / actions[0], actions[3] / actions[5], actions[4] / actions[5], LOSES);
+        for (int asked = 0; asked < ASKED.length; asked++) {
+            int a = asked;
+            int[] some = IntStream.range(0, tests.size()).filter(i -> a == 0 || tests.get(i).known() && (a == 1 || !Futures.box(tests.get(i).moment()[4 * N], tests.get(i).moment()[4 * N + 1]))).toArray();
+            double[] p = Arrays.stream(some).mapToDouble(i -> chance(says.get(i), a)).toArray(), s = Arrays.stream(some).mapToDouble(i -> chance(swapped.get(i), a)).toArray();
+            List<Boolean> real = Arrays.stream(some).mapToObj(i -> a == 0 ? tests.get(i).shot() : a == 1 ? tests.get(i).won() : tests.get(i).box()).toList();
+            var blocks = Arrays.stream(some).mapToObj(block::get).toList();
+            judge(ASKED[a], p, s, rule(Arrays.stream(some).mapToObj(places::get).toList(), real, Arrays.stream(some).mapToObj(of::get).toList()), real, blocks);
+        }
+    }
+
+    private static double chance(Lab.Chance c, int asked) {
+        return asked == 0 ? c.shot() : asked == 1 ? c.won() : c.box();
+    }
+
+    private static void judge(String asked, double[] p, double[] s, double[] rule, List<Boolean> real, List<Integer> block) {
         boolean[] y = new boolean[p.length];
         for (int i = 0; i < y.length; i++) {
             y[i] = real.get(i);
         }
         int[] all = IntStream.range(0, y.length).toArray();
-        System.out.printf("%d moments. All: futures %.1f %%, real %.1f %%, goals %.2f %%%n", y.length, 100 * mean(p), 100.0 * real.stream().filter(b -> b).count() / y.length, 100 * goals.stream().mapToDouble(d -> d).average().orElseThrow());
+        System.out.printf("%n%s, %d moments: futures %.1f %%, real %.1f %%%n", asked.toUpperCase(), y.length, 100 * mean(p), 100.0 * real.stream().filter(b -> b).count() / y.length);
         System.out.printf("Order: futures %.3f, simple rule %.3f, futures with the defenders of another moment %.3f%n", order(p, y, all), order(rule, y, all), order(s, y, all));
         System.out.printf("Loss: futures %.4f, simple rule %.4f, other defenders %.4f%n", loss(p, y, all), loss(rule, y, all), loss(s, y, all));
-        System.out.printf("What the player on the ball does next, %.0f times: loss %.4f, with other defenders %.4f. When he loses the ball: chance %.3f, with other defenders %.3f, usually %.3f%n", actions[0], actions[1] / actions[0], actions[2] / actions[0], actions[3] / actions[5], actions[4] / actions[5], LOSES);
         compare("futures - rule", p, rule, y, block);
         compare("futures - other defenders", p, s, y, block);
         var sorted = Arrays.stream(all).boxed().sorted((a, b) -> Double.compare(p[a], p[b])).mapToInt(i -> i).toArray();
-        double[] parts = {0, .5, .8, .9, .97, 1};
-        for (int i = 0; i < 5; i++) {
+        double[] parts = {0, .2, .5, .8, .9, .97, 1};
+        for (int i = 0; i + 1 < parts.length; i++) {
             int[] some = Arrays.copyOfRange(sorted, (int) (parts[i] * p.length), (int) (parts[i + 1] * p.length));
             System.out.printf("  says %.1f %%, real %.1f %% (%d)%n", 100 * Arrays.stream(some).mapToDouble(k -> p[k]).average().orElseThrow(), 100 * Arrays.stream(some).mapToDouble(k -> y[k] ? 1 : 0).average().orElseThrow(), some.length);
         }

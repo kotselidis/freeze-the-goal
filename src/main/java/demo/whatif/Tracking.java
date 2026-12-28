@@ -23,8 +23,8 @@ final class Tracking {
     record Step(int frame, float[] moment, float[] next, int does, boolean known) {
     }
 
-    /** A moment to test: what happened within nine seconds? @param shot a shot, and the ball was never lost before */
-    record Test(int frame, float[] moment, boolean shot) {
+    /** A moment to test: what happened within nine seconds? @param shot a shot, and the ball was never lost before @param won the defenders win the ball within SOON, or it goes out @param box before that the attackers have it in the box, or shoot @param known whether the last two are known */
+    record Test(int frame, float[] moment, boolean shot, boolean won, boolean box, boolean known) {
     }
 
     private record Shot(int frame, int team, int player) {
@@ -52,8 +52,9 @@ final class Tracking {
         positions(folder.resolve("positions.xml"));
         sides();
         var goals = shots(folder.resolve("events.xml"));
-        steps(spells(goals));
-        tests(goals);
+        var spells = spells(goals);
+        steps(spells);
+        tests(goals, spells);
         x = y = null;
     }
 
@@ -366,7 +367,37 @@ final class Tracking {
         }
     }
 
-    private void tests(List<Shot> goals) {
+    /** What happens in the next seconds. */
+    private Test soon(List<int[]> spells, int n, float[] m, boolean shot) {
+        int k = 0, until = n + Math.round(Futures.SOON * Futures.STEP * 25);
+        while (k < spells.size() && spells.get(k)[2] < n) {
+            k++;
+        }
+        if (k == spells.size() || spells.get(k)[1] > n || team[spells.get(k)[0]] != owns(n)) {
+            return new Test(n, m, shot, false, false, false);
+        }
+        int turn = side[owns(n)][n < HALF ? 0 : 1];
+        for (;; k++) {
+            int[] s = spells.get(k);
+            for (int f = Math.max(n, s[1]); f <= Math.min(s[2], until); f++) {
+                if (plays(s[0], f) && Futures.box(x[s[0]][f] * turn, y[s[0]][f])) {
+                    return new Test(n, m, shot, wins(spells, k, until), true, true);
+                }
+            }
+            if (s[2] > until || s[3] == -2 || s[3] == -1 || s[4] > until || k + 1 == spells.size()) {
+                return new Test(n, m, shot, s[3] == -1 && s[2] <= until, s[3] == -2 && s[2] <= until, true);
+            }
+        }
+    }
+
+    private static boolean wins(List<int[]> spells, int k, int until) {
+        while (k + 1 < spells.size() && spells.get(k)[3] >= 0 && spells.get(k)[4] <= until) {
+            k++;
+        }
+        return spells.get(k)[3] == -1 && spells.get(k)[2] <= until;
+    }
+
+    private void tests(List<Shot> goals, List<int[]> spells) {
         int[] slots = new int[N];
         for (int n = START + 10; n < SIZE - 10; n += 25) {
             float[] m = moment(n, slots);
@@ -401,7 +432,7 @@ final class Tracking {
                     break;
                 }
             }
-            tests.add(new Test(n, m, shot));
+            tests.add(soon(spells, n, m, shot));
         }
     }
 }

@@ -15,16 +15,18 @@ final class Futures {
 
     static final float STEP = 0.2f, LENGTH = 52.5f, WIDTH = 34f, POST = 3.66f; // s, m
     static final int STEPS = 45; // 9 s
+    static final int SOON = 20; // steps, 4 s
+    static final int ENDS = 4; // of each future the chance of a goal, of a shot, that the defenders soon win the ball, that it is soon in the box
     static final float FAST = 9f; // m/s
 
     private Futures() {
     }
 
-    /** @param moved place of each player where the visitor put him, after 1 if he did @param cases what to try @param size how many cases, how many futures @param ends gets the chance of a shot and of a goal in each future */
+    /** @param moved place of each player where the visitor put him, after 1 if he did @param cases what to try @param size how many cases, how many futures @param ends gets the chances of each future */
     static void play(KernelContext gpu, FloatArray moments, FloatArray moved, FloatArray cases, FloatArray brain, IntArray size, FloatArray ends) {
         int id = gpu.globalIdx;
         if (id < size.get(1)) {
-            future(moments, moved, cases, brain, id % size.get(0), id / size.get(0), ends, 2 * id, 0);
+            future(moments, moved, cases, brain, id % size.get(0), id / size.get(0), ends, ENDS * id, 0);
         }
     }
 
@@ -35,6 +37,11 @@ final class Futures {
         a = (a ^ (a >>> 13)) * 1274126177;
         a = (a ^ (a >>> 16)) & 0xFFFFFF;
         return a / 16777216f;
+    }
+
+    /** The penalty area. */
+    static boolean box(float x, float y) {
+        return x > LENGTH - 16.5f && TornadoMath.abs(y) < 20.16f;
     }
 
     /** How likely a shot from here is a goal: from the 130 shots with a foot in seven matches. @param before defenders in the way */
@@ -48,7 +55,7 @@ final class Futures {
 
     /**
      * One future. The same code runs in Java. A future does not end with a lost ball or a shot: it goes on, and counts less and less, so that few futures already say much.
-     * @param sample the same number is the same luck, in every case @param out gets the chance of a shot and of a goal at place at; or, if filming is 1, place of everybody and the ball for each step
+     * @param sample the same number is the same luck, in every case @param out gets the chances from place at; or, if filming is 1, place of everybody and the ball for each step
      * @return how it ends, if filming is 1
      */
     static int future(FloatArray moments, FloatArray moved, FloatArray cases, FloatArray brain, int kase, int sample, FloatArray out, int at, int filming) {
@@ -98,6 +105,9 @@ final class Futures {
         float counts = 1f;
         float shots = 0f;
         float goals = 0f;
+        float won = 0f;
+        float box = 0f;
+        int there = 0;
         int end = -1;
         for (int step = 0; step < STEPS && end < 0; step++) {
             int luck = step * 64;
@@ -129,6 +139,16 @@ final class Futures {
                     }
                 }
                 shots += counts * shoots / all;
+                if (step < SOON) {
+                    won += counts * lost / all;
+                    if (there == 0 && box(px[with], py[with])) {
+                        there = 1;
+                        box += counts;
+                    }
+                    if (there == 0) {
+                        box += counts * shoots / all;
+                    }
+                }
                 goals += counts * shoots / all * in;
                 counts = counts * sum / all;
                 float d = dice(sample, luck + 62) * sum;
@@ -203,8 +223,10 @@ final class Futures {
             }
         }
         if (filming == 0) {
-            out.set(at, shots);
-            out.set(at + 1, goals);
+            out.set(at, goals);
+            out.set(at + 1, shots);
+            out.set(at + 2, won);
+            out.set(at + 3, box);
         }
         return end < 0 ? NOTHING : end;
     }
