@@ -6,14 +6,14 @@ const $ = id => document.getElementById(id)
 const canvas = $('pitch'), pen = canvas.getContext('2d')
 const DEFENDERS = 11, RATE = 25, RUNS = 6
 const PLACES = { TW: 'goalkeeper', LV: 'left back', RV: 'right back', IVL: 'left centre-back', IVR: 'right centre-back', DML: 'defensive midfielder', DMR: 'defensive midfielder', DLM: 'defensive midfielder', IVZ: 'centre-back', DMZ: 'defensive midfielder', DRM: 'defensive midfielder', HL: 'left midfielder', HR: 'right midfielder', LM: 'left midfielder', RM: 'right midfielder', LA: 'left winger', RA: 'right winger', ZO: 'midfielder', OLM: 'left winger', ORM: 'right winger', STZ: 'striker', STL: 'striker', STR: 'striker' }
-let match = null, frame = 0, playing = false, film = null, filmAt = 0, moves = new Map(), who = -1, chances = null, places = null, fixed = null, drag = null, over = -1, sample = 0, message = '', goal = 0
+let match = null, frame = 0, playing = false, film = null, filmAt = 0, moves = new Map(), who = -1, chances = null, places = null, fixed = null, drag = null, over = -1, sample = 0, message = '', goal = 0, gone = false
 
 // ---- questions to the server: one at a time, and only the newest of each kind
 let socket, id = 0, busy = null, waits = 0
 const wanted = new Map()
 function connect() {
   socket = new WebSocket(`ws://${location.host}/lab`)
-  socket.onopen = () => { waits = 0; busy = null; if (match) next(); else want('MATCH') }
+  socket.onopen = () => { waits = 0; busy = null; gone = false; if (match) { next(); panel() } else want('MATCH') }
   socket.onmessage = e => {
     const a = JSON.parse(e.data), q = busy
     busy = null
@@ -21,7 +21,11 @@ function connect() {
     if (q && a.id === q.id && q.goal === goal && (q.what === 'MATCH' || q.stamp === stamp)) answers[a.what](a.is)
     next()
   }
-  socket.onclose = () => { message = 'The server is gone, calling again'; setTimeout(connect, Math.min(5000, 500 * 2 ** waits++)) }
+  socket.onclose = () => {
+    if (busy && !wanted.has(busy.what)) wanted.set(busy.what, busy) // asked again as soon as it is back
+    busy = null; gone = true; searching = false; wanted.delete('FIX'); wanted.delete('FILM'); panel()
+    message = 'The demo is not running. Start it again in the terminal.'; setTimeout(connect, Math.min(5000, 500 * 2 ** waits++))
+  }
 }
 let stamp = 0 // changes when an answer would be out of date
 const list = () => [...moves].map(([player, p]) => ({ player, x: p.x, y: p.y }))
@@ -200,10 +204,11 @@ function panel() {
   $('was').textContent = own ? percent(was.won) : ''; $('arrow').hidden = !own; $('now').textContent = percent(now.won)
   $('shots').textContent = `Chance of a goal, as it was: ${percent(was.goal)}`
   $('play').textContent = playing ? 'Freeze' : 'Play'
-  $('undo').disabled = !moves.size; $('fix').disabled = $('film').disabled = playing || searching || frame > last(); $('fix').textContent = searching ? 'Searching…' : 'Find the best change'
+  $('undo').disabled = !moves.size; $('fix').disabled = $('film').disabled = gone || playing || searching || frame > last(); $('fix').textContent = searching ? 'Searching…' : 'Find the best change'
   $('film').textContent = film ? 'Play another future' : 'Play one possible future'
   const lines = []
-  if (film) lines.push(node('p', film.over ? ENDS[film.end] + '.' : 'One of many possible futures.'))
+  if (gone) lines.push(node('p', 'The demo is not running any more. Start it again in the terminal, and this page goes on by itself.'))
+  else if (film) lines.push(node('p', film.over ? ENDS[film.end] + '.' : 'One of many possible futures.'))
   else if (playing) lines.push(node('p', 'This is what happened.', 'hint'))
   else if (frame > last()) lines.push(node('p', 'The shot is on its way. Go back in time to change something.', 'hint'))
   else if (!own) lines.push(node('p', 'Time is frozen. Drag a white player to another place.'), node('p', 'The dotted line is where the ball went. White defends, orange attacks.', 'hint'))
