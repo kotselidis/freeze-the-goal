@@ -2,9 +2,9 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>demo</groupId>
-    <artifactId>what-if</artifactId>
+    <artifactId>freeze-the-goal</artifactId>
     <version>1.0.0</version>
-    <name>What If</name>
+    <name>Freeze the Goal</name>
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>

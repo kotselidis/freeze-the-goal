@@ -1,4 +1,4 @@
-# What If
+# Freeze the Goal
 
 A goal from a real match, frozen in time. Drag a defender to another place, and the GPU plays thousands of possible futures of the attack to show whether the defenders would have won the ball more often.
 

@@ -5,4 +5,4 @@ set -euo pipefail
 cd "$(dirname "$0")"
 unset TORNADOVM_HOME
 ./mvnw -q -B package -DskipTests
-exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" --enable-native-access=ALL-UNNAMED -Xmx12g ${JAVA_OPTS:-} -cp "target/what-if-1.0.0.jar:target/quarkus-app/lib/main/*:target/quarkus-app/lib/boot/*" demo.whatif.Training "$@"
+exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" --enable-native-access=ALL-UNNAMED -Xmx12g ${JAVA_OPTS:-} -cp "target/freeze-the-goal-1.0.0.jar:target/quarkus-app/lib/main/*:target/quarkus-app/lib/boot/*" demo.whatif.Training "$@"
