@@ -26,14 +26,13 @@ final class Brain {
     private Brain() {
     }
 
-    static FloatArray load() throws IOException {
-        try (var in = Brain.class.getResourceAsStream("/data/players.bin")) {
+    /** Players who have not seen this match. */
+    static void load(String match, FloatArray all) throws IOException {
+        try (var in = Brain.class.getResourceAsStream("/data/players/" + match + ".bin")) {
             var numbers = ByteBuffer.wrap(in.readAllBytes()).asFloatBuffer();
-            var all = new FloatArray(numbers.capacity());
             for (int i = 0; i < numbers.capacity(); i++) {
                 all.set(i, numbers.get(i));
             }
-            return all;
         }
     }
 

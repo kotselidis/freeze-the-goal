@@ -45,7 +45,9 @@ final class Lab implements AutoCloseable {
     record Film(String end, float[] places) {
     }
 
-    final Clip clip;
+    static final int LONGEST = 500; // frames of a clip
+
+    Clip clip;
     private final FloatArray brain;
     final FloatArray moments;
     private final FloatArray moved = new FloatArray(3 * Futures.PLAYERS), cases = new FloatArray(CASES * Futures.CASE);
@@ -55,15 +57,15 @@ final class Lab implements AutoCloseable {
     double ms; // that the last futures needed
 
     Lab(Clip clip) throws IOException {
-        this(clip, clip.moments(), Brain.load());
+        this(new FloatArray(LONGEST * Futures.MOMENT), new FloatArray(Brain.NUMBERS));
+        show(clip);
     }
 
-    /** @param moments also of another match */
-    Lab(Clip clip, FloatArray moments, FloatArray brain) {
-        this.clip = clip;
+    /** @param moments of whole matches */
+    Lab(FloatArray moments, FloatArray brain) {
         this.moments = moments;
         this.brain = brain;
-        var graph = new TaskGraph("lab").transferToDevice(DataTransferMode.FIRST_EXECUTION, moments, brain).transferToDevice(DataTransferMode.EVERY_EXECUTION, moved, cases, size)
+        var graph = new TaskGraph("lab").transferToDevice(DataTransferMode.EVERY_EXECUTION, moments, brain, moved, cases, size)
                 .task("play", Futures::play, new KernelContext(), moments, moved, cases, brain, size, ends)
                 .transferToHost(DataTransferMode.EVERY_EXECUTION, ends);
         var grid = new WorkerGrid1D(FUTURES);
@@ -71,6 +73,15 @@ final class Lab implements AutoCloseable {
         var grids = new GridScheduler("lab.play", grid);
         plan = new TornadoExecutionPlan(graph.snapshot());
         plan.withGridScheduler(grids);
+    }
+
+    /** Another goal, with players who have not seen it. */
+    void show(Clip goal) throws IOException {
+        if (clip != goal) {
+            clip = goal;
+            goal.moments(moments);
+            Brain.load(goal.data.from(), brain);
+        }
     }
 
     void set(List<Move> moves) {
@@ -174,6 +185,9 @@ final class Lab implements AutoCloseable {
     Fix best(int frame, List<Move> moves) {
         var tries = new ArrayList<Try>();
         for (int p = 1; p < Futures.DEFENDERS; p++) {
+            if (!clip.plays(p)) {
+                continue;
+            }
             double x = clip.x(p, frame), y = clip.y(p, frame);
             for (int i = 0; i < 24; i++) {
                 double far = 1.5 + i / 8 * 1.25, turn = i % 8 * Math.PI / 4;

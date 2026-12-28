@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.IntStream;
+import tools.jackson.databind.ObjectMapper;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 
 /** The players watch whole matches and learn from them. jitNN trains them on the GPU. */
@@ -267,12 +268,26 @@ final class Training {
         if (args.length > 1 && args[1].equals("check")) {
             Check.check(matches);
         } else {
-            var brain = learn(matches, 1);
-            var bytes = ByteBuffer.allocate(4 * Brain.NUMBERS);
-            for (int i = 0; i < Brain.NUMBERS; i++) {
-                bytes.putFloat(brain.get(i));
+            var data = Path.of("src/main/resources/data");
+            Files.createDirectories(data.resolve("players"));
+            Files.createDirectories(data.resolve("goals"));
+            var names = new ArrayList<String>();
+            for (int out = 0; out < matches.size(); out++) { // for each match players who have not seen it
+                var match = matches.get(out);
+                var others = new ArrayList<>(matches);
+                others.remove(out);
+                var brain = learn(others, out + 1);
+                var bytes = ByteBuffer.allocate(4 * Brain.NUMBERS);
+                for (int i = 0; i < Brain.NUMBERS; i++) {
+                    bytes.putFloat(brain.get(i));
+                }
+                Files.write(data.resolve("players/" + match.name + ".bin"), bytes.array());
+                for (int i = match.goals.size() - 1; i >= 0; i--) { // the last one first
+                    names.add(match.name + "-" + (i + 1));
+                    Files.write(data.resolve("goals/" + names.getLast() + ".json"), new ObjectMapper().writeValueAsBytes(match.goals.get(i)));
+                }
             }
-            Files.write(Path.of("src/main/resources/data/players.bin"), bytes.array());
+            Files.write(data.resolve("goals.txt"), names);
         }
     }
 }

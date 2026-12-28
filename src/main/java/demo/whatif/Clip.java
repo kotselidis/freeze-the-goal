@@ -2,6 +2,7 @@ package demo.whatif;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import tools.jackson.databind.ObjectMapper;
@@ -15,12 +16,20 @@ final class Clip {
     private static final double TOUCH = 1.25; // m
     private static final int CONTROLS = 8; // frames
 
-    /** As it is in the file, in cm. */
+    /** As it is in the file, in cm. @param match with the score after this goal @param from which match, for the players who have not seen it */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Data(String match, String when, String home, String away, List<Player> players, int[][] x, int[][] y, int[][] ball) {
+    record Data(String match, String when, String from, List<Player> players, int[][] x, int[][] y, int[][] ball) {
     }
 
+    /** @param number 0 if he was sent off */
     record Player(int number, String place) {
+    }
+
+    /** The names of all goals. */
+    static List<String> all() throws IOException {
+        try (var in = Clip.class.getResourceAsStream("/data/goals.txt")) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+        }
     }
 
     /** The ball goes from one player to another, or into the goal. @param to who, or -1 for a shot @param at,until frames */
@@ -36,17 +45,36 @@ final class Clip {
     final int won; // the frame in which the attackers win the ball
 
     Clip(String name) throws IOException {
-        try (var in = Clip.class.getResourceAsStream("/data/" + name + ".json")) {
+        try (var in = Clip.class.getResourceAsStream("/data/goals/" + name + ".json")) {
             data = new ObjectMapper().readValue(in, Data.class);
         }
         frames = data.x[0].length;
         int end = 0;
-        while (end < frames - 1 && data.ball[0][end] < 5240) {
+        while (end < frames - 1 && data.ball[0][end] < 5240 && !(data.ball[0][end] > 5050 && Math.abs(data.ball[1][end]) < 400 && data.ball[0][end] == data.ball[0][end + 1] && data.ball[1][end] == data.ball[1][end + 1])) { // or it is no longer followed
             end++;
         }
         goal = end;
         holder = new int[frames];
         next = new int[frames];
+        int first = -1;
+        for (int controls = CONTROLS; controls > 0; controls /= 2) { // if they only touch it briefly, that must do
+            first = passes(controls);
+            if (first >= 0 && first < passes.getLast().at - 2 * RATE) {
+                break;
+            }
+        }
+        won = first;
+        for (int f = 0, i = 0; f < frames; f++) {
+            while (i < passes.size() - 1 && f > passes.get(i).until) {
+                i++;
+            }
+            next[f] = f < won ? holder[won] : passes.get(i).to;
+        }
+    }
+
+    /** Finds the passes. @param controls frames until somebody has the ball @return when the first one has it, or -1 */
+    private int passes(int controls) {
+        passes.clear();
         int with = -1, since = 0, first = -1, kept = 0;
         for (int f = 0; f < frames; f++) {
             int near = -1;
@@ -57,8 +85,8 @@ final class Clip {
             }
             holder[f] = near;
             kept = near >= 0 && f > 0 && holder[f - 1] == near ? kept + 1 : 0;
-            if (first < 0 && kept == CONTROLS) {
-                first = f - CONTROLS;
+            if (first < 0 && kept == controls) {
+                first = f - controls;
                 with = near;
             }
             if (near >= 0 && first >= 0) {
@@ -70,13 +98,7 @@ final class Clip {
             }
         }
         passes.add(new Pass(with, -1, since, goal));
-        won = first;
-        for (int f = 0, i = 0; f < frames; f++) {
-            while (i < passes.size() - 1 && f > passes.get(i).until) {
-                i++;
-            }
-            next[f] = f < won ? holder[won] : passes.get(i).to;
-        }
+        return first;
     }
 
     double x(int p, int f) {
@@ -95,6 +117,10 @@ final class Clip {
         return Math.hypot(x(p, f) - ball(0, f), y(p, f) - ball(1, f));
     }
 
+    boolean plays(int p) {
+        return data.players.get(p).number > 0;
+    }
+
     /** m/s, over a fifth of a second. */
     double speed(int[] of, int f) {
         int a = Math.max(0, f - 2), b = Math.min(frames - 1, f + 2);
@@ -102,8 +128,7 @@ final class Clip {
     }
 
     /** All moments, for the GPU. */
-    FloatArray moments() {
-        var all = new FloatArray(frames * Futures.MOMENT);
+    void moments(FloatArray all) {
         for (int f = 0; f < frames; f++) {
             int at = f * Futures.MOMENT;
             for (int p = 0; p < PLAYERS; p++) {
@@ -125,8 +150,7 @@ final class Clip {
             boolean gone = f >= pass.at, flies = gone && pass.to >= 0 && f < pass.until;
             all.set(b + 4, gone && pass.to >= 0 ? pass.to : pass.from);
             all.set(b + 5, flies ? 1 : 0);
-            all.set(b + 6, flies ? 0 : (f - (gone ? pass.until : won)) / (float) RATE);
+            all.set(b + 6, flies ? 0 : Math.max(0, f - (gone ? pass.until : won)) / (float) RATE);
         }
-        return all;
     }
 }

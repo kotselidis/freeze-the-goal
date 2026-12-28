@@ -5,8 +5,8 @@
 const $ = id => document.getElementById(id)
 const canvas = $('pitch'), pen = canvas.getContext('2d')
 const DEFENDERS = 11, RATE = 25, RUNS = 6
-const PLACES = { TW: 'goalkeeper', LV: 'left back', RV: 'right back', IVL: 'left centre-back', IVR: 'right centre-back', DML: 'defensive midfielder', DMR: 'defensive midfielder', DLM: 'defensive midfielder', ZO: 'midfielder', OLM: 'left winger', ORM: 'right winger', STZ: 'striker', STL: 'striker', STR: 'striker' }
-let match = null, frame = 0, playing = false, film = null, filmAt = 0, moves = new Map(), who = -1, chances = null, places = null, fixed = null, drag = null, over = -1, sample = 0, message = ''
+const PLACES = { TW: 'goalkeeper', LV: 'left back', RV: 'right back', IVL: 'left centre-back', IVR: 'right centre-back', DML: 'defensive midfielder', DMR: 'defensive midfielder', DLM: 'defensive midfielder', IVZ: 'centre-back', DMZ: 'defensive midfielder', DRM: 'defensive midfielder', HL: 'left midfielder', HR: 'right midfielder', LM: 'left midfielder', RM: 'right midfielder', LA: 'left winger', RA: 'right winger', ZO: 'midfielder', OLM: 'left winger', ORM: 'right winger', STZ: 'striker', STL: 'striker', STR: 'striker' }
+let match = null, frame = 0, playing = false, film = null, filmAt = 0, moves = new Map(), who = -1, chances = null, places = null, fixed = null, drag = null, over = -1, sample = 0, message = '', goal = 0
 
 // ---- questions to the server: one at a time, and only the newest of each kind
 let socket, id = 0, busy = null, waits = 0
@@ -18,14 +18,14 @@ function connect() {
     const a = JSON.parse(e.data), q = busy
     busy = null
     if (a.doing) { message = a.doing; setTimeout(() => want(q.what), 400); return }
-    if (q && a.id === q.id && (q.what === 'MATCH' || q.stamp === stamp)) answers[a.what](a.is)
+    if (q && a.id === q.id && q.goal === goal && (q.what === 'MATCH' || q.stamp === stamp)) answers[a.what](a.is)
     next()
   }
   socket.onclose = () => { message = 'The server is gone, calling again'; setTimeout(connect, Math.min(5000, 500 * 2 ** waits++)) }
 }
 let stamp = 0 // changes when an answer would be out of date
 const list = () => [...moves].map(([player, p]) => ({ player, x: p.x, y: p.y }))
-function want(what, more = {}) { wanted.set(what, { what, frame: Math.round(frame), moves: list(), who: Math.max(0, who), sample, stamp, ...more }); next() }
+function want(what, more = {}) { wanted.set(what, { what, goal, frame: Math.round(frame), moves: list(), who: Math.max(0, who), sample, stamp, ...more }); next() }
 function next() {
   if (busy || socket?.readyState !== WebSocket.OPEN || !wanted.size) return
   const [what, q] = wanted.entries().next().value
@@ -36,8 +36,9 @@ function next() {
 const answers = {
   MATCH(m) {
     match = m; message = ''
-    $('match').textContent = `${m.data.match}, ${m.data.when}`
-    frame = m.won; playing = true; pauseAt = m.passes.at(-2).at - 10
+    if (!$('goals').options.length) $('goals').replaceChildren(...m.all.map((g, i) => new Option(g[0], i)))
+    $('goals').value = goal; $('match').textContent = m.data.when
+    frame = m.won; playing = true; pauseAt = Math.max(m.won + 5, m.passes.length > 1 ? m.passes.at(-2).at - 10 : m.passes.at(-1).at - 30)
     curve(); panel()
   },
   CHANCES(c) { chances = c; panel() },
@@ -99,6 +100,7 @@ function text(t, x, y, colour = INK, size = 13, align = 'center', weight = 500) 
   pen.lineWidth = 4; pen.strokeStyle = 'rgba(16, 20, 23, .85)'; pen.lineJoin = 'round'; pen.strokeText(t, x, y); pen.fillStyle = colour; pen.fillText(t, x, y)
 }
 function disc(p, x, y, o = {}) {
+  if (!there(p)) return
   const r = Math.max(9, 1.05 * scale), mine = p < DEFENDERS
   pen.globalAlpha = o.ghost ? 0.35 : 1
   pen.beginPath(); pen.arc(x, y, r, 0, 7)
@@ -120,6 +122,7 @@ function ball(x, y, z = 0) {
   pen.fillStyle = '#fff'; pen.strokeStyle = '#101417'; pen.lineWidth = 1.5; pen.beginPath(); pen.arc(sx(x), sy(y) - z * 2, 5 + z, 0, 7); pen.fill(); pen.stroke()
 }
 
+const there = p => match.data.players[p].number > 0 // not sent off
 let before = 0, pauseAt = -1, glides = null, searching = false
 function draw(now) {
   requestAnimationFrame(draw)
@@ -140,7 +143,7 @@ function draw(now) {
     here()
   }
   const label = map()
-  for (let p = 0; p < 22; p++) if (!moves.has(p) || playing) { const a = []; for (let k = 12; k >= 0; k--) { const f = Math.max(0, frame - k); a.push([X(p, f), Y(p, f)]) } tail(a, p < DEFENDERS ? INK : ATTACK, 1.5) }
+  for (let p = 0; p < 22; p++) if (there(p) && (!moves.has(p) || playing)) { const a = []; for (let k = 12; k >= 0; k--) { const f = Math.max(0, frame - k); a.push([X(p, f), Y(p, f)]) } tail(a, p < DEFENDERS ? INK : ATTACK, 1.5) }
   { const a = []; for (let k = 22; k >= 0; k--) { const f = Math.max(0, frame - k); a.push([B(0, f), B(1, f)]) } tail(a, '#fff', 2) }
   if (!playing) { // what really came next, thin
     pen.setLineDash([2, 5]); pen.strokeStyle = 'rgba(255, 255, 255, .45)'; pen.lineWidth = 1.5; pen.beginPath()
@@ -178,7 +181,7 @@ function filmed(passed) { // one of the futures
   const i = Math.min(n - 1, Math.floor(filmAt)), t = filmAt - i
   const at = (k, j = i) => film.places[j * each + k]
   const now = k => at(k) + (at(k, Math.min(n, i + 1)) - at(k)) * t
-  for (let p = 0; p < 22; p++) { const a = []; for (let j = Math.max(0, i - 6); j <= i; j++) a.push([at(2 * p, j), at(2 * p + 1, j)]); a.push([now(2 * p), now(2 * p + 1)]); tail(a, p < DEFENDERS ? INK : ATTACK, 1.5) }
+  for (let p = 0; p < 22; p++) if (there(p)) { const a = []; for (let j = Math.max(0, i - 6); j <= i; j++) a.push([at(2 * p, j), at(2 * p + 1, j)]); a.push([now(2 * p), now(2 * p + 1)]); tail(a, p < DEFENDERS ? INK : ATTACK, 1.5) }
   { const a = []; for (let j = 0; j <= i; j++) a.push([at(44, j), at(45, j)]); a.push([now(44), now(45)]); tail(a, '#fff', 2) }
   for (let p = 21; p >= 0; p--) disc(p, sx(now(2 * p)), sy(now(2 * p + 1)))
   if (filmAt >= n && film.end === 'GOAL') { const y = 1.5 * Math.sign(now(45) || 1); pen.strokeStyle = '#fff'; pen.lineWidth = 2; pen.beginPath(); pen.moveTo(sx(now(44)), sy(now(45))); pen.lineTo(sx(53), sy(y)); pen.stroke(); ball(53, y) } else { let h = -1; for (let p = 11; p < 22; p++) if (Math.hypot(now(2 * p) - now(44), now(2 * p + 1) - now(45)) < 1.1) h = p; ball(now(44) + (h < 0 ? 0 : 1.3), now(45)) }
@@ -228,6 +231,8 @@ function curve() {
     ...match.passes.flatMap(p => [e('line', { class: 'pass', x1: x(p.at), x2: x(p.at), y1: 16, y2: base }), e('text', { x: x(p.at), y: 90, 'text-anchor': p.to < 0 ? 'end' : 'middle' }, p.to < 0 ? 'shot' : `pass to ${match.data.players[p.to].number}`)]),
     e('text', { x: w, y: 90, 'text-anchor': 'end' }, 'goal'), e('text', { x: 0, y: 9 }, 'How likely a goal was at each moment'),
     e('line', { class: 'here', id: 'here', y1: 14, y2: base }))
+  let free = Infinity // from the right: a label that would lie on the next one is left out
+  for (const t of [...svg.querySelectorAll('text')].filter(t => t.getAttribute('y') === '90').sort((a, b) => b.getAttribute('x') - a.getAttribute('x'))) { const b = t.getBBox(); if (b.x + b.width > free - 8 || b.x < 0) t.remove(); else free = b.x }
   svg.setAttribute('aria-valuemin', 0); svg.setAttribute('aria-valuemax', ((match.goal - match.won) / RATE).toFixed(1))
   here()
 }
@@ -253,7 +258,7 @@ $('curve').onpointermove = e => { if (e.buttons) seek(e) }
 // ---- moving the players
 function changed(also = true) { film = null; searching = false; stamp++; want('CHANCES'); if (also) { places = null; want('PLACES') } panel() }
 function glide(p, to) { const a = place(p); glides = { p, x: a.x, y: a.y, to, since: performance.now() } }
-const under = e => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = -1, near = Math.max(20, 1.8 * scale); for (let p = 0; p < 22; p++) { const a = place(p), d = Math.hypot(sx(a.x) - x, sy(a.y) - y); if (d < near) { near = d; best = p } } return { p: best, x: (x - left) / scale + FROM, y: (y - top_) / scale - SIDE } }
+const under = e => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = -1, near = Math.max(20, 1.8 * scale); for (let p = 0; p < 22; p++) { const a = place(p), d = Math.hypot(sx(a.x) - x, sy(a.y) - y); if (d < near && there(p)) { near = d; best = p } } return { p: best, x: (x - left) / scale + FROM, y: (y - top_) / scale - SIDE } }
 canvas.onpointerdown = e => {
   if (!match || glides) return
   if (film) { film = null; panel() }
@@ -280,6 +285,7 @@ canvas.onpointerup = canvas.onpointercancel = () => {
 }
 $('fix').onclick = () => { moves.clear(); changed(false); searching = true; want('FIX'); panel() }
 $('film').onclick = () => { film = null; sample = Math.floor(Math.random() * 1e6); want('FILM') }
+$('goals').onchange = e => { goal = +e.target.value; wanted.clear(); stamp++; moves.clear(); who = -1; film = places = chances = fixed = glides = null; searching = playing = false; want('MATCH'); e.target.blur() }
 $('undo').onclick = () => { moves.clear(); who = -1; changed(false); places = null }
 $('real').onclick = () => $('about').showModal()
 onkeydown = e => {

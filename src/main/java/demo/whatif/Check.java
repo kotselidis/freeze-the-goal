@@ -45,7 +45,7 @@ final class Check {
             }
             tests.addAll(test.tests);
             int each = Lab.FUTURES / 1024;
-            try (var lab = new Lab(new Clip("koeln-bayern"), moments, brain)) {
+            try (var lab = new Lab(moments, brain)) {
                 for (int from = 0; from < 2 * many; from += each) {
                     var chances = lab.play(List.of(), IntStream.range(from, Math.min(2 * many, from + each)).mapToObj(i -> new Lab.Try(i, -1, 0, 0, false)).toList());
                     for (int i = 0; i < chances.size(); i++) {

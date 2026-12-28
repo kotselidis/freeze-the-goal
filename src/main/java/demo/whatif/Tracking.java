@@ -4,10 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Element;
@@ -33,10 +36,13 @@ final class Tracking {
     final String name;
     final List<Step> steps = new ArrayList<>();
     final List<Test> tests = new ArrayList<>();
+    final List<Clip.Data> goals = new ArrayList<>(); // from open play
     int spells, shots;
 
     private final Map<String, Integer> players = new HashMap<>();
     private final List<String> teams = new ArrayList<>();
+    private final Map<Integer, Clip.Player> shirts = new HashMap<>();
+    private String home, away, day;
     private int[] team;
     private boolean[] keeper;
     private float[][] x, y;
@@ -52,6 +58,7 @@ final class Tracking {
         positions(folder.resolve("positions.xml"));
         sides();
         var goals = shots(folder.resolve("events.xml"));
+        cut(folder.resolve("events.xml"));
         var spells = spells(goals);
         steps(spells);
         tests(goals, spells);
@@ -74,6 +81,10 @@ final class Tracking {
     }
 
     private void lineup(Path file) throws Exception {
+        var general = all(file, "General").getFirst();
+        home = general.getAttribute("HomeTeamName");
+        away = general.getAttribute("GuestTeamName");
+        day = LocalDate.parse(general.getAttribute("KickoffTime").substring(0, 10)).format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH));
         var sides = new ArrayList<Integer>();
         var keepers = new ArrayList<Boolean>();
         for (var t : all(file, "Team")) {
@@ -82,6 +93,7 @@ final class Tracking {
             for (int i = 0; i < list.getLength(); i++) {
                 var p = (Element) list.item(i);
                 players.put(p.getAttribute("PersonId"), sides.size());
+                shirts.put(sides.size(), new Clip.Player(Integer.parseInt(p.getAttribute("ShirtNumber")), p.getAttribute("PlayingPosition")));
                 sides.add(teams.size() - 1);
                 keepers.add(p.getAttribute("PlayingPosition").equals("TW"));
             }
@@ -181,6 +193,64 @@ final class Tracking {
             }
         }
         return all;
+    }
+
+    /** Cuts out the goals from open play, each from when the team wins the ball. */
+    private void cut(Path file) throws Exception {
+        for (var in : all(file, "Substitution")) {
+            var who = players.get(in.getAttribute("PlayerIn"));
+            if (who != null && shirts.get(who).place().isEmpty()) {
+                shirts.put(who, new Clip.Player(shirts.get(who).number(), in.getAttribute("PlayingPosition")));
+            }
+        }
+        for (var hit : all(file, "SuccessfulShot")) {
+            var shot = (Element) hit.getParentNode();
+            var event = (Element) shot.getParentNode();
+            if (!event.getTagName().equals("Event") || List.of("penaltyKick", "freeKick", "cornerKick").contains(shot.getAttribute("BuildUp"))) {
+                continue;
+            }
+            int at = Integer.parseInt(event.getAttribute("CalculatedFrame")), attack = teams.indexOf(shot.getAttribute("Team")), turn = side[attack][at < HALF ? 0 : 1];
+            int from = at;
+            for (int others = 0; at - from < 14 * 25 && live[from - 1] == 1 && others < 13;) {
+                from--;
+                others = owns(from) == attack ? 0 : others + 1;
+                from += others == 13 ? 13 : 0; // half a second: the others really had it
+            }
+            if (at - from < 50) {
+                continue; // a gift, nothing to change
+            }
+            from -= 25;
+            int until = at;
+            while (until < at + 75 && bx[until] * turn < Futures.LENGTH - 0.1 && !(bx[until] * turn > Futures.LENGTH - 2 && Math.abs(by[until]) < 4 && bx[until] == bx[until + 1] && by[until] == by[until + 1])) { // or it is no longer followed
+                until++;
+            }
+            until += 24;
+            int[] who = new int[N], many = {1, 1};
+            Arrays.fill(who, -1);
+            for (int p = 0; p < team.length; p++) {
+                if (plays(p, from) && plays(p, until)) {
+                    int s = team[p] == attack ? 1 : 0;
+                    who[s * D + (keeper[p] ? 0 : many[s]++)] = p;
+                }
+            }
+            int length = until - from + 1;
+            int[][] px = new int[N][length], py = new int[N][length], ball = new int[3][length];
+            var lineup = new ArrayList<Clip.Player>();
+            for (int k = 0; k < N; k++) {
+                lineup.add(who[k] < 0 ? new Clip.Player(0, "") : shirts.get(who[k])); // 0: sent off
+                for (int i = 0; i < length; i++) {
+                    px[k][i] = who[k] < 0 ? -5100 : Math.round(x[who[k]][from + i] * turn * 100);
+                    py[k][i] = who[k] < 0 ? 3300 : Math.round(y[who[k]][from + i] * turn * 100);
+                }
+            }
+            for (int i = 0; i < length; i++) {
+                ball[0][i] = Math.round(bx[from + i] * turn * 100);
+                ball[1][i] = Math.round(by[from + i] * turn * 100);
+                ball[2][i] = Math.round(bz[from + i] * 100);
+            }
+            int minute = at < HALF ? Math.min(45, (at - START) / 1500 + 1) : Math.min(90, 46 + (at - HALF) / 1500);
+            goals.add(new Clip.Data(home + " " + hit.getAttribute("CurrentResult").replace(':', '\u2013') + " " + away, day + ", minute " + minute, name, lineup, px, py, ball));
+        }
     }
 
     /** Who had the ball from when to when, and what then: {who, from, until, next player or -1 lost or -2 shot, when he gets it}. */
