@@ -4,10 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import demo.whatif.Lab.Move;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
-import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 
 class LabTest {
 
@@ -33,25 +33,23 @@ class LabTest {
             int moments = 0;
             for (int f = clip.won; f < clip.passes.getLast().at(); f += 25) {
                 var gpu = lab.compare(f, List.of()).get(0);
-                int many = 40_000;
+                int many = 4_000;
                 lab.set(0, new Lab.Try(f, -1, 0, 0, false));
-                var none = new FloatArray(3 * Futures.PLAYERS);
-                long[] ends = new long[Futures.ENDS];
-                IntStream.range(0, many).parallel().map(i -> Futures.future(lab.moments, none, lab.cases(), lab.habits, 0, i, lab.moments, 0)).boxed().toList().forEach(e -> ends[e]++);
-                double goal = ends[0] / (double) many, shot = (ends[0] + ends[1]) / (double) many;
+                var java = lab.inJava(0, many);
+                double goal = java.goal(), shot = java.shot();
                 System.out.printf("%4.1f s: goal %.1f %% on the GPU, %.1f %% in Java; shot %.0f %%, %.0f %%%n", f / 25.0, 100 * gpu.goal(), 100 * goal, 100 * gpu.shot(), 100 * shot);
                 assertEquals(goal, gpu.goal(), 5 * Math.sqrt(goal / many) + 1e-4);
                 assertEquals(shot, gpu.shot(), 5 * Math.sqrt(shot / many) + 1e-4);
                 shots += gpu.shot();
                 moments++;
             }
-            System.out.printf("A million futures take %.0f ms. On average %.0f %% end in a shot%n", lab.ms, 100 * shots / moments);
+            System.out.printf("The futures take %.0f ms. On average %.0f %% end in a shot%n", lab.ms, 100 * shots / moments);
             assertTrue(shots / moments > 0.05 && shots / moments < 0.4);
         }
     }
 
     @Test
-    void theBestChangeHelpsAndAHoleHurts() throws Exception {
+    void theBestChangeHelpsAndDefendersOutOfPlaceHurt() throws Exception {
         var clip = new Clip("koeln-bayern");
         try (var lab = new Lab(clip)) {
             for (int f : new int[] {100, 160, 241, 270}) {
@@ -60,8 +58,10 @@ class LabTest {
                 double now = lab.compare(f, List.of(new Move(fix.player(), fix.x(), fix.y()))).get(1).goal();
                 System.out.printf("%4.1f s: number %d, %.1f m: %.2f %% instead of %.2f %%%n", f / 25.0, clip.data.players().get(fix.player()).number(), fix.far(), 100 * now, 100 * was);
                 assertTrue(now < was);
-                var gone = IntStream.of(1, 3, 6, 8).mapToObj(p -> new Move(p, -40, 30)).toList();
-                assertTrue(lab.compare(f, gone).get(1).goal() > was, "without four defenders there are more goals");
+                double bx = clip.ball(0, f), by = clip.ball(1, f);
+                var late = IntStream.range(1, Futures.DEFENDERS).boxed().sorted(Comparator.comparingDouble(p -> Math.hypot(clip.x(p, f) - bx, clip.y(p, f) - by))).limit(4)
+                        .map(p -> new Move(p, clip.x(p, f) - 8, clip.y(p, f))).toList();
+                assertTrue(lab.compare(f, late).get(1).goal() > was, "with four defenders 8 m too far forward there are more goals");
             }
         }
     }

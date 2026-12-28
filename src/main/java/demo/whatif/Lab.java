@@ -1,7 +1,10 @@
 package demo.whatif;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 import uk.ac.manchester.tornado.api.GridScheduler;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -11,10 +14,10 @@ import uk.ac.manchester.tornado.api.enums.DataTransferMode;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
-/** Asks the GPU for a million futures and counts them. */
+/** Asks the GPU for many futures and takes their mean. */
 final class Lab implements AutoCloseable {
 
-    static final int FUTURES = 1 << 20, CASES = 1024;
+    static final int FUTURES = 1 << 16, CASES = 1024;
     static final double RUNS = 6; // m/s, for how long somebody needs to another place
 
     private static final double FAIR = 2.5; // m from the ball: closer would be no better place, but simply the ball
@@ -43,37 +46,31 @@ final class Lab implements AutoCloseable {
     }
 
     final Clip clip;
-    /** How the players decide: fitted to the first half of a match, and to how often passes in six others lead to a shot. */
-    final FloatArray habits = FloatArray.fromElements(0.038f, 20.4f, 0.378f, 0.498f, 0.366f, 1.63f, 0.697f);
+    private final FloatArray brain;
     final FloatArray moments;
     private final FloatArray moved = new FloatArray(3 * Futures.PLAYERS), cases = new FloatArray(CASES * Futures.CASE);
-    private final IntArray size = new IntArray(2), counts = new IntArray(CASES * Futures.ENDS);
+    private final IntArray size = new IntArray(2);
+    private final FloatArray ends = new FloatArray(2 * FUTURES);
     private final TornadoExecutionPlan plan;
-    double ms; // that the last million needed
+    double ms; // that the last futures needed
 
-    Lab(Clip clip) {
-        this(clip, clip.moments());
+    Lab(Clip clip) throws IOException {
+        this(clip, clip.moments(), Brain.load());
     }
 
     /** @param moments also of another match */
-    Lab(Clip clip, FloatArray moments) {
+    Lab(Clip clip, FloatArray moments, FloatArray brain) {
         this.clip = clip;
         this.moments = moments;
-        var graph = new TaskGraph("lab").transferToDevice(DataTransferMode.FIRST_EXECUTION, moments, counts).transferToDevice(DataTransferMode.EVERY_EXECUTION, moved, cases, habits, size)
-                .task("clear", Futures::clear, new KernelContext(), counts, CASES * Futures.ENDS)
-                .task("play", Futures::play, new KernelContext(), moments, moved, cases, habits, size, counts)
-                .transferToHost(DataTransferMode.EVERY_EXECUTION, counts);
-        var grids = new GridScheduler();
-        grid(grids, "lab.clear", CASES * Futures.ENDS);
-        grid(grids, "lab.play", FUTURES);
+        this.brain = brain;
+        var graph = new TaskGraph("lab").transferToDevice(DataTransferMode.FIRST_EXECUTION, moments, brain).transferToDevice(DataTransferMode.EVERY_EXECUTION, moved, cases, size)
+                .task("play", Futures::play, new KernelContext(), moments, moved, cases, brain, size, ends)
+                .transferToHost(DataTransferMode.EVERY_EXECUTION, ends);
+        var grid = new WorkerGrid1D(FUTURES);
+        grid.setLocalWork(64, 1, 1);
+        var grids = new GridScheduler("lab.play", grid);
         plan = new TornadoExecutionPlan(graph.snapshot());
         plan.withGridScheduler(grids);
-    }
-
-    private static void grid(GridScheduler grids, String task, int threads) {
-        var grid = new WorkerGrid1D((threads + 63) / 64 * 64);
-        grid.setLocalWork(64, 1, 1);
-        grids.addWorkerGrid(task, grid);
     }
 
     void set(List<Move> moves) {
@@ -98,11 +95,15 @@ final class Lab implements AutoCloseable {
 
     /** All tries have the same luck, so that they can be compared. */
     List<Chance> play(List<Move> moves, List<Try> tries) {
+        return play(moves, tries, FUTURES);
+    }
+
+    private List<Chance> play(List<Move> moves, List<Try> tries, int futures) {
         set(moves);
         for (int i = 0; i < tries.size(); i++) {
             set(i, tries.get(i));
         }
-        int each = FUTURES / tries.size();
+        int each = futures / tries.size();
         size.set(0, tries.size());
         size.set(1, each * tries.size());
         long start = System.nanoTime();
@@ -110,15 +111,19 @@ final class Lab implements AutoCloseable {
         ms = (System.nanoTime() - start) / 1e6;
         var all = new ArrayList<Chance>();
         for (int i = 0; i < tries.size(); i++) {
-            double goals = counts.get(i * Futures.ENDS + Futures.GOAL), shots = counts.get(i * Futures.ENDS + Futures.SHOT);
-            all.add(new Chance(goals / each, (goals + shots) / each));
+            double shots = 0, goals = 0;
+            for (int k = 0; k < each; k++) {
+                shots += ends.get(2 * (k * tries.size() + i));
+                goals += ends.get(2 * (k * tries.size() + i) + 1);
+            }
+            all.add(new Chance(goals / each, shots / each));
         }
         return all;
     }
 
     /** As it was, and with the changes. */
     List<Chance> compare(int frame, List<Move> moves) {
-        return play(moves, List.of(new Try(frame, -1, 0, 0, false), new Try(frame, -1, 0, 0, true)));
+        return play(moves, List.of(new Try(frame, -1, 0, 0, false), new Try(frame, -1, 0, 0, true)), FUTURES / 2); // sooner, while the visitor drags
     }
 
     /** How the danger grew, in the match as it was. @param every so many frames */
@@ -192,13 +197,19 @@ final class Lab implements AutoCloseable {
         set(moves);
         set(0, new Try(frame, -1, 0, 0, true));
         var film = new FloatArray(Futures.STEPS * (2 * Futures.PLAYERS + 2));
-        int end = Futures.future(moments, moved, cases, habits, 0, sample, film, 1);
-        return new Film(new String[] {"GOAL", "SHOT", "LOST", "NOTHING"}[end], film.toHeapArray());
+        int end = Futures.future(moments, moved, cases, brain, 0, sample, film, 0, 1);
+        int each = 2 * Futures.PLAYERS + 2, steps = Futures.STEPS;
+        while (steps > 1 && film.get((steps - 1) * each) == 0 && film.get((steps - 1) * each + each - 2) == 0) { // it was over before
+            steps--;
+        }
+        return new Film(new String[] {"GOAL", "SHOT", "LOST", "NOTHING"}[end], Arrays.copyOf(film.toHeapArray(), steps * each));
     }
 
-    /** What the next try is made of. */
-    FloatArray cases() {
-        return cases;
+    /** The same in Java. */
+    Chance inJava(int i, int many) {
+        var ends = new FloatArray(2 * many);
+        IntStream.range(0, many).parallel().forEach(k -> Futures.future(moments, moved, cases, brain, i, k, ends, 2 * k, 0));
+        return new Chance(IntStream.range(0, many).mapToDouble(k -> ends.get(2 * k + 1)).sum() / many, IntStream.range(0, many).mapToDouble(k -> ends.get(2 * k)).sum() / many);
     }
 
     String gpu() {

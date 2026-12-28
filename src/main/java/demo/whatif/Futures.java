@@ -5,47 +5,26 @@ import uk.ac.manchester.tornado.api.math.TornadoMath;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 
-/** What could happen next. Each thread of the GPU plays one future of the attack: everybody runs, the player on the ball passes, runs or shoots, until it is over. */
+/** What could happen next. Each thread of the GPU plays one future of the attack, five steps a second: everybody runs, and the player on the ball keeps it, passes, loses it or shoots, as he learned it from real matches. */
 final class Futures {
 
     static final int PLAYERS = 22, DEFENDERS = 11; // the first is the goalkeeper
-    static final int MOMENT = 4 * PLAYERS + 6; // of each player place and speed; ball: place, speed, who has it, who gets it
-    static final int CASE = 6; // which frame, who is tried elsewhere or -1, x, y, whether the visitor's changes count
-    static final int GOAL = 0, SHOT = 1, LOST = 2, NOTHING = 3, ENDS = 4;
+    static final int MOMENT = 4 * PLAYERS + 7; // of each player place and speed; ball: place, speed, who has it or gets it, whether it is on its way, for how long he has it
+    static final int CASE = 6; // which moment, who is tried elsewhere or -1, x, y, whether the visitor's changes count
+    static final int GOAL = 0, SHOT = 1, LOST = 2, NOTHING = 3;
 
-    static final float STEP = 0.1f, LENGTH = 52.5f, WIDTH = 34f, POST = 3.66f; // s, m
-    static final int STEPS = 90; // 9 s
-    static final float FAST = 7.8f, PUSH = 6f, KEEPER = 5f; // m/s, m/s2, m/s
-    private static final float REACTS = 0.3f; // s until a defender does something new
-    private static final float REACH = 0.9f, CONTROL = 1.1f; // m
-
-    /** How the players decide: numbers in a list, in this order. */
-    static final int KEEP = 0; // what it is worth just to keep the ball
-    static final int EAGER = 1; // to shoot
-    static final int TAKES = 2; // how often a defender who is close takes the ball in a tenth of a second
-    static final int WRONG = 3; // rad, how far a pass goes wrong at most
-    static final int FIGHT = 4; // how often the attacker loses a ball that comes to him while a defender is next to him
-    static final int THINK = 5; // how much longer than half a second it takes to decide
-    static final int LANE = 6; // how much a defender next to its way spoils a pass, seen from the passer
-    static final int HABITS = 7;
+    static final float STEP = 0.2f, LENGTH = 52.5f, WIDTH = 34f, POST = 3.66f; // s, m
+    static final int STEPS = 45; // 9 s
+    static final float FAST = 9f; // m/s
 
     private Futures() {
     }
 
-    static void clear(KernelContext gpu, IntArray counts, int many) {
-        int id = gpu.globalIdx;
-        if (id < many) {
-            counts.set(id, 0);
-        }
-    }
-
-    /** @param moved place of each player where the visitor put him, after 1 if he did @param cases what to try @param habits how the players decide @param size how many cases, how many futures @param counts how the futures of each case end */
-    static void play(KernelContext gpu, FloatArray moments, FloatArray moved, FloatArray cases, FloatArray habits, IntArray size, IntArray counts) {
+    /** @param moved place of each player where the visitor put him, after 1 if he did @param cases what to try @param size how many cases, how many futures @param ends gets the chance of a shot and of a goal in each future */
+    static void play(KernelContext gpu, FloatArray moments, FloatArray moved, FloatArray cases, FloatArray brain, IntArray size, FloatArray ends) {
         int id = gpu.globalIdx;
         if (id < size.get(1)) {
-            int kase = id % size.get(0);
-            int end = future(moments, moved, cases, habits, kase, id / size.get(0), moments, 0);
-            gpu.atomicAdd(counts, kase * ENDS + end, 1);
+            future(moments, moved, cases, brain, id % size.get(0), id / size.get(0), ends, 2 * id, 0);
         }
     }
 
@@ -58,369 +37,175 @@ final class Futures {
         return a / 16777216f;
     }
 
-    /** How likely a shot from here is a goal: from the 130 shots with a foot in seven matches, and from how well the goalkeeper stands. @param before defenders in the way @param off how far the goalkeeper is from the middle of the shooting angle, in m */
-    static float shot(float x, float y, float before, float off) {
+    /** How likely a shot from here is a goal: from the 130 shots with a foot in seven matches. @param before defenders in the way */
+    static float shot(float x, float y, float before) {
         float left = LENGTH - x;
         float far = TornadoMath.sqrt(left * left + y * y);
         float angle = TornadoMath.atan2(2f * POST * TornadoMath.max(0.1f, left), left * left + y * y - POST * POST);
-        float odds = -2.8531f - 0.0269f * far + 4.2785f * angle - 0.5331f * before + 0.8f * TornadoMath.min(4f, TornadoMath.max(0f, off - 0.6f));
+        float odds = -2.8531f - 0.0269f * far + 4.2785f * angle - 0.5331f * before;
         return 1f / (1f + TornadoMath.exp(-odds));
     }
 
-    /** One future. The same code runs in Java. @param sample the same number is the same luck, in every case @param film gets place of everybody and the ball for each step, if filming is 1 @return how it ends */
-    static int future(FloatArray moments, FloatArray moved, FloatArray cases, FloatArray habits, int kase, int sample, FloatArray film, int filming) {
+    /**
+     * One future. The same code runs in Java. A future does not end with a lost ball or a shot: it goes on, and counts less and less, so that few futures already say much.
+     * @param sample the same number is the same luck, in every case @param out gets the chance of a shot and of a goal at place at; or, if filming is 1, place of everybody and the ball for each step
+     * @return how it ends, if filming is 1
+     */
+    static int future(FloatArray moments, FloatArray moved, FloatArray cases, FloatArray brain, int kase, int sample, FloatArray out, int at, int filming) {
         float[] px = new float[PLAYERS];
         float[] py = new float[PLAYERS];
         float[] vx = new float[PLAYERS];
         float[] vy = new float[PLAYERS];
-        int[] mark = new int[PLAYERS];
-        float keep = habits.get(KEEP);
-        float eager = habits.get(EAGER);
-        float takes = habits.get(TAKES);
-        float wrong = habits.get(WRONG);
-        float fight = habits.get(FIGHT);
-        float slow = habits.get(THINK);
-        float lane = habits.get(LANE);
-        int at = (int) cases.get(kase * CASE) * MOMENT;
+        float[] ax = new float[PLAYERS];
+        float[] ay = new float[PLAYERS];
+        float[] see = new float[Brain.SEES];
+        float[] own = new float[Brain.BALL_SEES];
+        float[] one = new float[Brain.CELLS];
+        float[] two = new float[Brain.CELLS];
+        float[] near = new float[7];
+        int[] who = new int[7];
+        float[] lanes = new float[PLAYERS];
+        float[] wants = new float[DEFENDERS + 1];
+        int moment = (int) cases.get(kase * CASE) * MOMENT;
         int tried = (int) cases.get(kase * CASE + 1);
-        float changes = cases.get(kase * CASE + 4);
         for (int p = 0; p < PLAYERS; p++) {
-            float x = moments.get(at + 4 * p);
-            float y = moments.get(at + 4 * p + 1);
-            if (changes > 0.5f && moved.get(3 * p) > 0.5f) {
-                x = moved.get(3 * p + 1);
-                y = moved.get(3 * p + 2);
+            px[p] = moments.get(moment + 4 * p);
+            py[p] = moments.get(moment + 4 * p + 1);
+            vx[p] = moments.get(moment + 4 * p + 2);
+            vy[p] = moments.get(moment + 4 * p + 3);
+            if (cases.get(kase * CASE + 4) > 0.5f && moved.get(3 * p) > 0.5f) {
+                px[p] = moved.get(3 * p + 1);
+                py[p] = moved.get(3 * p + 2);
             }
             if (p == tried) {
-                x = cases.get(kase * CASE + 2);
-                y = cases.get(kase * CASE + 3);
+                px[p] = cases.get(kase * CASE + 2);
+                py[p] = cases.get(kase * CASE + 3);
             }
-            px[p] = x;
-            py[p] = y;
-            vx[p] = moments.get(at + 4 * p + 2);
-            vy[p] = moments.get(at + 4 * p + 3);
-            mark[p] = DEFENDERS;
         }
-        int b = at + 4 * PLAYERS;
-        float bx = moments.get(b);
-        float by = moments.get(b + 1);
-        float bvx = moments.get(b + 2);
-        float bvy = moments.get(b + 3);
-        int holder = (int) moments.get(b + 4);
-        int target = (int) moments.get(b + 5);
-        if (holder >= 0) {
-            bx = px[holder];
-            by = py[holder];
-            target = holder;
+        int ball = moment + 4 * PLAYERS;
+        float bx = moments.get(ball);
+        float by = moments.get(ball + 1);
+        float bu = moments.get(ball + 2);
+        float bv = moments.get(ball + 3);
+        int with = (int) moments.get(ball + 4);
+        float age = moments.get(ball + 6);
+        float left = 0f; // s until the pass arrives
+        if (moments.get(ball + 5) > 0.5f) {
+            float dx = px[with] - bx;
+            float dy = py[with] - by;
+            left = TornadoMath.max(STEP, brain.get(Brain.FLIGHT + 1) * TornadoMath.sqrt(dx * dx + dy * dy));
         }
-        float think = slow * (0.15f + 0.7f * dice(sample, 1)); // s until the player on the ball decides
-        float held = 0f;
+        float counts = 1f;
+        float shots = 0f;
+        float goals = 0f;
         int end = -1;
-        int passer = -1;
-        for (int step = 0; step < STEPS; step++) {
-            if (end < 0) {
-                float time = step * STEP;
-                int luck = 100 + step * 40;
-                // the line of offside: the second last defender, or the ball
-                float last = -LENGTH;
-                float second = -LENGTH;
-                for (int p = 0; p < DEFENDERS; p++) {
-                    float x = px[p];
-                    if (x > last) {
-                        second = last;
-                        last = x;
-                    } else if (x > second) {
-                        second = x;
+        for (int step = 0; step < STEPS && end < 0; step++) {
+            int luck = step * 64;
+            float line = Brain.line(px);
+            if (left <= 0f) {
+                Brain.ball(px, py, vx, vy, bx, by, with, age, line, lanes, own);
+                float sum = 1f; // to keep it
+                wants[0] = 1f;
+                for (int j = 0; j < DEFENDERS; j++) {
+                    float w = 0f;
+                    if (DEFENDERS + j != with) {
+                        Brain.mate(j, px, py, vx, vy, with, line, lanes, own, see);
+                        w = TornadoMath.exp(TornadoMath.min(12f, Brain.ask(brain, Brain.PASS, Brain.PASS_OUT, Brain.PASS_SEES, Brain.PASS_CELLS, see)));
                     }
+                    wants[j + 1] = w;
+                    sum += w;
                 }
-                float line = TornadoMath.max(second, bx);
-
-                if (holder >= 0) {
-                    held += STEP;
-                    think -= STEP;
-                    // is somebody close enough to take the ball?
-                    float close = 99f;
-                    for (int p = 0; p < DEFENDERS; p++) {
-                        float dx = px[p] - bx;
-                        float dy = py[p] - by;
-                        close = TornadoMath.min(close, TornadoMath.sqrt(dx * dx + dy * dy));
-                    }
-                    if (close < 1.3f && held > 0.3f && dice(sample, luck) < takes) {
+                float lost = TornadoMath.exp(TornadoMath.min(12f, Brain.ask(brain, Brain.LOST, Brain.LOST_OUT, Brain.BALL_SEES, Brain.LOST_CELLS, own)));
+                Brain.shooter(own, see);
+                float shoots = TornadoMath.exp(TornadoMath.min(12f, Brain.ask(brain, Brain.SHOT, Brain.SHOT_OUT, Brain.SHOT_SEES, Brain.SHOT_CELLS, see)));
+                float all = sum + lost + shoots;
+                float in = shot(px[with], py[with], own[11] * 2f);
+                if (filming == 1) {
+                    float d = dice(sample, luck + 60) * all;
+                    if (d < shoots) {
+                        end = dice(sample, luck + 61) < in ? GOAL : SHOT;
+                    } else if (d < shoots + lost) {
                         end = LOST;
                     }
-                    if (end < 0 && think <= 0f) {
-                        float before = 0f;
-                        float gx = LENGTH - bx;
-                        for (int p = 1; p < DEFENDERS; p++) {
-                            float s = (px[p] - bx) / TornadoMath.max(0.5f, gx);
-                            float middle = by * (1f - s);
-                            if (s > 0f && s < 1f && TornadoMath.abs(py[p] - middle) < POST * s + 0.3f) {
-                                before += 1f;
-                            }
-                        }
-                        float far = TornadoMath.sqrt(gx * gx + by * by);
-                        float off = TornadoMath.abs(((px[0] - bx) * -by - (py[0] - by) * gx) / TornadoMath.max(1f, far));
-                        float chance = shot(bx, by, before, off);
-                        // what is best: to shoot, to run on, or to pass? Nobody judges it exactly
-                        float best = chance * chance * eager * (0.4f + 1.2f * dice(sample, luck + 1));
-                        if (far > 27f) {
-                            best = 0f;
-                        }
-                        int what = -1;
-                        float run = (keep + danger(bx + 2f, by)) * TornadoMath.min(1f, 0.2f + close * 0.16f) * (0.4f + 1.2f * dice(sample, luck + 2));
-                        if (run > best) {
-                            best = run;
-                            what = -2;
-                        }
-                        for (int p = DEFENDERS + 1; p < PLAYERS; p++) {
-                            float tx = px[p] + vx[p] * 0.7f;
-                            float ty = py[p] + vy[p] * 0.7f;
-                            float dx = tx - bx;
-                            float dy = ty - by;
-                            float length = TornadoMath.sqrt(dx * dx + dy * dy);
-                            if (p != holder && length > 4f && length < 45f && (px[p] <= line + 0.2f || px[p] < 0f) && tx < LENGTH && TornadoMath.abs(ty) < WIDTH) {
-                                float open = 1f;
-                                for (int q = 0; q < DEFENDERS; q++) {
-                                    float s = ((px[q] - bx) * dx + (py[q] - by) * dy) / (length * length);
-                                    s = TornadoMath.max(0f, TornadoMath.min(1.1f, s));
-                                    float ox = px[q] - bx - s * dx;
-                                    float oy = py[q] - by - s * dy;
-                                    float gap = TornadoMath.sqrt(ox * ox + oy * oy) - 0.8f - s * length * 0.16f;
-                                    open = TornadoMath.min(open, TornadoMath.max(0.03f, lane + gap * 0.25f));
-                                }
-                                float value = (keep + danger(tx, ty)) * open * (0.4f + 1.2f * dice(sample, luck + 3 + p - DEFENDERS));
-                                if (value > best) {
-                                    best = value;
-                                    what = p;
-                                }
-                            }
-                        }
-                        if (what == -1) {
-                            end = SHOT;
-                            if (dice(sample, luck + 20) < chance) {
-                                end = GOAL;
-                            }
-                        } else if (what == -2) {
-                            think = slow * (0.4f + 0.5f * dice(sample, luck + 21));
-                        } else {
-                            float lead = 0.6f;
-                            float tx = px[what] + vx[what] * lead;
-                            float ty = py[what] + vy[what] * lead;
-                            float dx = tx - bx;
-                            float dy = ty - by;
-                            float length = TornadoMath.sqrt(dx * dx + dy * dy);
-                            float speed = TornadoMath.min(24f, 11f + 0.45f * length);
-                            float miss = (dice(sample, luck + 22) + dice(sample, luck + 23) - 1f) * wrong;
-                            bvx = speed * (dx - dy * miss) / length;
-                            bvy = speed * (dy + dx * miss) / length;
-                            passer = holder;
-                            target = what;
-                            holder = -1;
-                        }
+                }
+                shots += counts * shoots / all;
+                goals += counts * shoots / all * in;
+                counts = counts * sum / all;
+                float d = dice(sample, luck + 62) * sum;
+                int to = -1;
+                for (int j = 0; j <= DEFENDERS; j++) {
+                    if (to < 0 && d < wants[j]) {
+                        to = j;
                     }
+                    d -= wants[j];
+                }
+                if (to > 0 && end < 0) {
+                    with = DEFENDERS + to - 1;
+                    float dx = px[with] - bx;
+                    float dy = py[with] - by;
+                    left = TornadoMath.max(STEP, brain.get(Brain.FLIGHT) + brain.get(Brain.FLIGHT + 1) * TornadoMath.sqrt(dx * dx + dy * dy) + 0.3f * (dice(sample, luck + 63) - 0.5f));
+                    age = 0f;
                 } else {
-                    // the ball is on its way: who gets to it?
-                    float nx = bx + bvx * STEP;
-                    float ny = by + bvy * STEP;
-                    float dx = nx - bx;
-                    float dy = ny - by;
-                    float length = TornadoMath.max(0.0001f, dx * dx + dy * dy);
-                    float nearest = 99f;
-                    int who = -1;
-                    for (int p = 0; p < PLAYERS; p++) {
-                        float s = TornadoMath.max(0f, TornadoMath.min(1f, ((px[p] - bx) * dx + (py[p] - by) * dy) / length));
-                        float ox = px[p] - bx - s * dx;
-                        float oy = py[p] - by - s * dy;
-                        float gap = TornadoMath.sqrt(ox * ox + oy * oy);
-                        float reach = CONTROL;
-                        if (p < DEFENDERS) {
-                            reach = REACH;
-                        }
-                        if (p == 0) {
-                            reach = 1.6f;
-                        }
-                        if (p != passer && gap < reach && gap < nearest) {
-                            nearest = gap;
-                            who = p;
-                        }
-                    }
-                    bx = nx;
-                    by = ny;
-                    bvx *= 0.985f;
-                    bvy *= 0.985f;
-                    if (who >= DEFENDERS) {
-                        holder = who;
-                        target = who;
-                        held = 0f;
-                        think = slow * (0.2f + 0.8f * dice(sample, luck + 24));
-                        float close = 99f;
-                        for (int p = 1; p < DEFENDERS; p++) {
-                            float ox = px[p] - bx;
-                            float oy = py[p] - by;
-                            close = TornadoMath.min(close, TornadoMath.sqrt(ox * ox + oy * oy));
-                        }
-                        if (close < 1.8f && dice(sample, luck + 26) < fight) {
-                            end = LOST;
-                        }
-                    } else if (who >= 0) {
-                        float hard = TornadoMath.sqrt(bvx * bvx + bvy * bvy);
-                        if (dice(sample, luck + 25) < TornadoMath.max(0.35f, 1.05f - hard * 0.03f)) {
-                            end = LOST;
-                        }
-                    }
-                    if (TornadoMath.abs(bx) > LENGTH || TornadoMath.abs(by) > WIDTH) {
-                        end = LOST;
-                    }
-                }
-
-                if (step % 5 == 0) { // the defenders look around: who is closest to me, and dangerous?
-                    for (int p = 1; p < DEFENDERS; p++) {
-                        float best = 1e9f;
-                        for (int q = DEFENDERS + 1; q < PLAYERS; q++) {
-                            float dx = px[q] + 1.5f - px[p];
-                            float dy = py[q] - py[p];
-                            float cost = TornadoMath.sqrt(dx * dx + dy * dy) - 30f * danger(px[q], py[q]);
-                            for (int o = 1; o < p; o++) {
-                                if (mark[o] == q) {
-                                    cost += 5f;
-                                }
-                            }
-                            if (cost < best) {
-                                best = cost;
-                                mark[p] = q;
-                            }
-                        }
-                    }
-                }
-                // the two who go to the ball
-                int first = -1;
-                int also = -1;
-                float one = 1e9f;
-                float two = 1e9f;
-                float ahead = 0f;
-                if (holder < 0) {
-                    ahead = 0.5f;
-                }
-                float ballX = bx + bvx * ahead;
-                float ballY = by + bvy * ahead;
-                if (holder >= 0) {
-                    ballX = bx + 0.9f;
-                    ballY = by * (1f - 0.9f / TornadoMath.max(1f, LENGTH - bx));
-                }
-                for (int p = 1; p < DEFENDERS; p++) {
-                    float dx = px[p] - ballX;
-                    float dy = py[p] - ballY;
-                    float gap = TornadoMath.sqrt(dx * dx + dy * dy);
-                    if (px[p] < bx) {
-                        gap += 2f; // he has to run after it
-                    }
-                    if (gap < one) {
-                        two = one;
-                        also = first;
-                        one = gap;
-                        first = p;
-                    } else if (gap < two) {
-                        two = gap;
-                        also = p;
-                    }
-                }
-                for (int p = 0; p < PLAYERS; p++) {
-                    float tx = px[p] + vx[p];
-                    float ty = py[p] + vy[p];
-                    float most = FAST;
-                    if (p == 0) { // the goalkeeper stands between the ball and the goal
-                        float gx = LENGTH - bx;
-                        float far = TornadoMath.max(1f, TornadoMath.sqrt(gx * gx + by * by));
-                        float out = TornadoMath.min(5f, 0.2f * far);
-                        tx = LENGTH - out * gx / far;
-                        ty = by * out / far;
-                        most = KEEPER;
-                    } else if (p < DEFENDERS) {
-                        if (time >= REACTS) {
-                            if (p == first) {
-                                tx = ballX;
-                                ty = ballY;
-                            } else {
-                                float goal = TornadoMath.max(1f, LENGTH - px[mark[p]]);
-                                float tight = 1.5f;
-                                if (p == also) {
-                                    tight = 1f;
-                                }
-                                tx = px[mark[p]] + vx[mark[p]] * 0.4f + tight;
-                                ty = (py[mark[p]] + vy[mark[p]] * 0.4f) * (1f - tight / goal);
-                                // and a little towards the way from the ball to the goal
-                                float way = (LENGTH + bx) * 0.5f;
-                                tx = 0.8f * tx + 0.2f * way;
-                                ty = 0.8f * ty + 0.2f * by * 0.5f;
-                            }
-                        }
-                    } else if (p == holder) {
-                        float side = (dice(sample, 60 + p) - 0.5f) * 10f;
-                        tx = px[p] + 5f;
-                        ty = py[p] + (side - py[p]) * 0.12f;
-                        most = 6f;
-                    } else if (holder < 0 && p == target) {
-                        float dx = px[p] - bx;
-                        float dy = py[p] - by;
-                        float speed = bvx * bvx + bvy * bvy + 0.01f;
-                        float s = TornadoMath.max(0.1f, (dx * bvx + dy * bvy) / speed);
-                        tx = bx + bvx * s;
-                        ty = by + bvy * s;
-                    } else if (p > DEFENDERS) { // go on, and more and more to a place of his own near the goal
-                        float ownX = 30f + 17f * dice(sample, 10 + p);
-                        float ownY = py[p] * 0.5f + (dice(sample, 40 + p) - 0.5f) * 20f;
-                        float share = TornadoMath.min(0.8f, 0.2f + time * 0.15f);
-                        tx = (1f - share) * (px[p] + vx[p] * 1.2f) + share * TornadoMath.max(px[p], ownX);
-                        ty = (1f - share) * (py[p] + vy[p] * 1.2f) + share * ownY;
-                        tx = TornadoMath.min(tx, line - 0.3f);
-                        most = 7f;
-                    }
-                    float wx = (tx - px[p]) * 2f;
-                    float wy = (ty - py[p]) * 2f;
-                    float w = TornadoMath.sqrt(wx * wx + wy * wy);
-                    if (w > most) {
-                        wx *= most / w;
-                        wy *= most / w;
-                    }
-                    float ax = wx - vx[p];
-                    float ay = wy - vy[p];
-                    float a = TornadoMath.sqrt(ax * ax + ay * ay);
-                    if (a > PUSH * STEP) {
-                        ax *= PUSH * STEP / a;
-                        ay *= PUSH * STEP / a;
-                    }
-                    vx[p] += ax;
-                    vy[p] += ay;
-                    px[p] += vx[p] * STEP;
-                    py[p] += vy[p] * STEP;
-                }
-                if (holder >= 0) {
-                    bx = px[holder];
-                    by = py[holder];
-                    bvx = vx[holder];
-                    bvy = vy[holder];
+                    age += STEP;
                 }
             }
+            float flying = left > 0f ? 1f : 0f;
+            for (int p = 0; p < PLAYERS; p++) {
+                Brain.runner(p, px, py, vx, vy, bx, by, bu, bv, with, flying, line, near, who, see);
+                for (int k = 0; k < Brain.SEES; k++) {
+                    see[k] = (see[k] - brain.get(Brain.USUAL + k)) / brain.get(Brain.SPREAD + k);
+                }
+                int kind = p < DEFENDERS ? 0 : 1;
+                int from = kind * Brain.RUNNER;
+                for (int c = 0; c < Brain.CELLS; c++) {
+                    one[c] = TornadoMath.tanh(Brain.cell(brain, from + c * (Brain.SEES + 1), see, Brain.SEES));
+                }
+                for (int c = 0; c < Brain.CELLS; c++) {
+                    two[c] = TornadoMath.tanh(Brain.cell(brain, from + Brain.SECOND + c * (Brain.CELLS + 1), one, Brain.CELLS));
+                }
+                float much = TornadoMath.sqrt(-2f * TornadoMath.log(1f - dice(sample, luck + 2 * p)));
+                float turn = 6.2831853f * dice(sample, luck + 2 * p + 1);
+                ax[p] = Brain.cell(brain, from + Brain.THIRD, two, Brain.CELLS) + brain.get(Brain.CHANCE + 2 * kind) * much * TornadoMath.cos(turn);
+                ay[p] = Brain.cell(brain, from + Brain.THIRD + Brain.CELLS + 1, two, Brain.CELLS) + brain.get(Brain.CHANCE + 2 * kind + 1) * much * TornadoMath.sin(turn);
+            }
+            for (int p = 0; p < PLAYERS; p++) {
+                if (px[p] > -50.9f || py[p] < 32.9f) {
+                    float ux = vx[p] + ax[p];
+                    float uy = vy[p] + ay[p];
+                    float slow = TornadoMath.min(1f, FAST / TornadoMath.max(0.001f, TornadoMath.sqrt(ux * ux + uy * uy)));
+                    px[p] += (vx[p] + ux * slow) / 2f * STEP;
+                    py[p] += (vy[p] + uy * slow) / 2f * STEP;
+                    vx[p] = ux * slow;
+                    vy[p] = uy * slow;
+                }
+            }
+            float nx = px[with] + vx[with] * 0.1f;
+            float ny = py[with] + vy[with] * 0.1f;
+            if (left > 0f) {
+                float ahead = 0.5f * TornadoMath.max(0f, left - STEP);
+                float part = TornadoMath.min(1f, STEP / left);
+                nx = bx + (px[with] + vx[with] * ahead - bx) * part;
+                ny = by + (py[with] + vy[with] * ahead - by) * part;
+                left = left - STEP < 0.05f ? 0f : left - STEP;
+            }
+            bu = (nx - bx) / STEP;
+            bv = (ny - by) / STEP;
+            bx = nx;
+            by = ny;
             if (filming == 1) {
                 int to = step * (2 * PLAYERS + 2);
                 for (int p = 0; p < PLAYERS; p++) {
-                    film.set(to + 2 * p, px[p]);
-                    film.set(to + 2 * p + 1, py[p]);
+                    out.set(to + 2 * p, px[p]);
+                    out.set(to + 2 * p + 1, py[p]);
                 }
-                film.set(to + 2 * PLAYERS, bx);
-                film.set(to + 2 * PLAYERS + 1, by);
+                out.set(to + 2 * PLAYERS, bx);
+                out.set(to + 2 * PLAYERS + 1, by);
             }
         }
-        if (end < 0) {
-            end = NOTHING;
+        if (filming == 0) {
+            out.set(at, shots);
+            out.set(at + 1, goals);
         }
-        return end;
-    }
-
-    /** How good a place is for the attack, 0 to 1: near the goal, and in the middle. */
-    static float danger(float x, float y) {
-        float left = TornadoMath.max(0f, LENGTH - x);
-        float far = TornadoMath.sqrt(left * left + 1.6f * y * y);
-        return 0.25f * TornadoMath.exp(-far / 11f) + 0.02f * TornadoMath.exp(-far / 40f);
+        return end < 0 ? NOTHING : end;
     }
 }

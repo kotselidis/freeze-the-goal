@@ -120,7 +120,7 @@ function ball(x, y, z = 0) {
   pen.fillStyle = '#fff'; pen.strokeStyle = '#101417'; pen.lineWidth = 1.5; pen.beginPath(); pen.arc(sx(x), sy(y) - z * 2, 5 + z, 0, 7); pen.fill(); pen.stroke()
 }
 
-let before = 0, pauseAt = -1, glides = null
+let before = 0, pauseAt = -1, glides = null, searching = false
 function draw(now) {
   requestAnimationFrame(draw)
   fit()
@@ -170,18 +170,18 @@ function draw(now) {
   if (frame >= match.goal) text('Goal', sx(49), sy(B(1, match.goal)) - 26, INK, 22)
 }
 const ENDS = { GOAL: 'In this future it is a goal', SHOT: 'In this future the shot does not go in', LOST: 'In this future the defenders win the ball', NOTHING: 'In this future nothing happens for 9 seconds' }
-function filmed(passed) { // one of the million futures
+function filmed(passed) { // one of the futures
   const each = 46, steps = film.places.length / each
   let n = 0 // the steps until it is over: then nobody moves any more
   for (let i = 1; i < steps; i++) if (film.places[i * each] !== film.places[(i - 1) * each] || film.places[i * each + 44] !== film.places[(i - 1) * each + 44]) n = i
-  filmAt = Math.min(n, filmAt + passed * 10)
+  filmAt = Math.min(n, filmAt + passed * 5)
   const i = Math.min(n - 1, Math.floor(filmAt)), t = filmAt - i
   const at = (k, j = i) => film.places[j * each + k]
   const now = k => at(k) + (at(k, Math.min(n, i + 1)) - at(k)) * t
   for (let p = 0; p < 22; p++) { const a = []; for (let j = Math.max(0, i - 6); j <= i; j++) a.push([at(2 * p, j), at(2 * p + 1, j)]); a.push([now(2 * p), now(2 * p + 1)]); tail(a, p < DEFENDERS ? INK : ATTACK, 1.5) }
   { const a = []; for (let j = 0; j <= i; j++) a.push([at(44, j), at(45, j)]); a.push([now(44), now(45)]); tail(a, '#fff', 2) }
   for (let p = 21; p >= 0; p--) disc(p, sx(now(2 * p)), sy(now(2 * p + 1)))
-  if (filmAt >= n && film.end === 'GOAL') { const y = 1.5 * Math.sign(now(45) || 1); pen.strokeStyle = '#fff'; pen.lineWidth = 2; pen.beginPath(); pen.moveTo(sx(now(44)), sy(now(45))); pen.lineTo(sx(53), sy(y)); pen.stroke(); ball(53, y) } else { let h = -1; for (let p = 11; p < 22; p++) if (Math.hypot(now(2 * p) - now(44), now(2 * p + 1) - now(45)) < 0.3) h = p; ball(now(44) + (h < 0 ? 0 : 1.3), now(45)) }
+  if (filmAt >= n && film.end === 'GOAL') { const y = 1.5 * Math.sign(now(45) || 1); pen.strokeStyle = '#fff'; pen.lineWidth = 2; pen.beginPath(); pen.moveTo(sx(now(44)), sy(now(45))); pen.lineTo(sx(53), sy(y)); pen.stroke(); ball(53, y) } else { let h = -1; for (let p = 11; p < 22; p++) if (Math.hypot(now(2 * p) - now(44), now(2 * p + 1) - now(45)) < 1.1) h = p; ball(now(44) + (h < 0 ? 0 : 1.3), now(45)) }
   if (filmAt >= n && !film.over) { film.over = true; panel() }
 }
 
@@ -197,10 +197,10 @@ function panel() {
   $('was').textContent = own ? percent(was.goal) : ''; $('arrow').hidden = !own; $('now').textContent = percent(now.goal)
   $('shots').textContent = own ? `Chance of a shot: ${percent(was.shot)} → ${percent(now.shot)}` : `Chance of a shot: ${percent(now.shot)}`
   $('play').textContent = playing ? 'Freeze' : 'Play'
-  $('undo').disabled = !moves.size; $('fix').disabled = playing || frame > last(); $('film').disabled = playing || frame > last()
+  $('undo').disabled = !moves.size; $('fix').disabled = $('film').disabled = playing || searching || frame > last(); $('fix').textContent = searching ? 'Searching…' : 'Find the best change'
   $('film').textContent = film ? 'Play another future' : 'Play one possible future'
   const lines = []
-  if (film) lines.push(node('p', film.over ? ENDS[film.end] + '.' : 'One of a million futures.'))
+  if (film) lines.push(node('p', film.over ? ENDS[film.end] + '.' : 'One of many possible futures.'))
   else if (playing) lines.push(node('p', 'This is what happened.', 'hint'))
   else if (frame > last()) lines.push(node('p', 'The shot is on its way. Go back in time to change something.', 'hint'))
   else if (!own) lines.push(node('p', 'Time is frozen. Drag a white player to another place.'), node('p', 'The dotted line is where the ball went. White defends, orange attacks.', 'hint'))
@@ -213,7 +213,7 @@ function panel() {
     lines.push(node('p', `${far.toFixed(1)} m away: he would have had to leave about ${(far / RUNS).toFixed(1)} s earlier.`, 'hint'))
   }
   $('told').replaceChildren(...lines)
-  $('tech').textContent = chances && !playing ? `1,048,576 futures in ${Math.round(chances.ms)} ms, Java on the GPU` : `${match.gpu}`
+  $('tech').textContent = chances && !playing ? `${(match.futures / 2).toLocaleString('en')} futures in ${Math.round(chances.ms)} ms, Java on the GPU` : `${match.gpu}`
 }
 
 // ---- time
@@ -236,7 +236,7 @@ function here() {
   $('here').setAttribute('x1', x); $('here').setAttribute('x2', x); svg.setAttribute('aria-valuenow', ((frame - match.won) / RATE).toFixed(1))
   if (playing) panel()
 }
-function stop() { playing = false; film = null; frame = Math.round(frame); stamp++; chances = places = null; if (frame <= last()) { want('CHANCES'); if (who >= 0) want('PLACES') } panel() }
+function stop() { playing = false; searching = false; film = null; frame = Math.round(frame); stamp++; chances = places = null; if (frame <= last()) { want('CHANCES'); if (who >= 0) want('PLACES') } panel() }
 function go(f) { if (!match) return; pauseAt = -1; moves.clear(); who = -1; fixed = null; frame = Math.min(match.goal, Math.max(match.won, f)); stop(); here() }
 function play() {
   if (!match) return
@@ -251,7 +251,7 @@ $('curve').onpointerdown = e => { $('curve').setPointerCapture(e.pointerId); see
 $('curve').onpointermove = e => { if (e.buttons) seek(e) }
 
 // ---- moving the players
-function changed(also = true) { film = null; stamp++; want('CHANCES'); if (also) { places = null; want('PLACES') } panel() }
+function changed(also = true) { film = null; searching = false; stamp++; want('CHANCES'); if (also) { places = null; want('PLACES') } panel() }
 function glide(p, to) { const a = place(p); glides = { p, x: a.x, y: a.y, to, since: performance.now() } }
 const under = e => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = -1, near = Math.max(20, 1.8 * scale); for (let p = 0; p < 22; p++) { const a = place(p), d = Math.hypot(sx(a.x) - x, sy(a.y) - y); if (d < near) { near = d; best = p } } return { p: best, x: (x - left) / scale + FROM, y: (y - top_) / scale - SIDE } }
 canvas.onpointerdown = e => {
@@ -278,7 +278,7 @@ canvas.onpointerup = canvas.onpointercancel = () => {
   if (drag?.moved) { const p = drag.p, m = moves.get(p); if (Math.hypot(m.x - X(p, frame), m.y - Y(p, frame)) < 0.4) moves.delete(p); want('CHANCES'); if (p < DEFENDERS) want('PLACES') }
   drag = null
 }
-$('fix').onclick = () => { moves.clear(); changed(false); want('FIX') }
+$('fix').onclick = () => { moves.clear(); changed(false); searching = true; want('FIX'); panel() }
 $('film').onclick = () => { film = null; sample = Math.floor(Math.random() * 1e6); want('FILM') }
 $('undo').onclick = () => { moves.clear(); who = -1; changed(false); places = null }
 $('real').onclick = () => $('about').showModal()

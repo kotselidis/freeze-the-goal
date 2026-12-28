@@ -5,6 +5,8 @@ import demo.whatif.Lab.Move;
 /** The attack exactly as it was, but one player starts from another place: when could he have been at the ball? */
 final class Reach {
 
+    private static final double FAST = 7.8, PUSH = 6; // m/s, m/s2
+
     private static final double REACTS = 0.3, ARM = 0.9, KEEPER = 1.6; // s, m, m
     private static final double HIGH = 2.0; // m, no higher than this
 
@@ -17,8 +19,8 @@ final class Reach {
 
     /** How far somebody gets who begins at rest, in m. */
     static double far(double seconds) {
-        double t = Math.max(0, seconds - REACTS), full = Futures.FAST / Futures.PUSH;
-        return t < full ? Futures.PUSH * t * t / 2 : Futures.PUSH * full * full / 2 + Futures.FAST * (t - full);
+        double t = Math.max(0, seconds - REACTS), full = FAST / PUSH;
+        return t < full ? PUSH * t * t / 2 : PUSH * full * full / 2 + FAST * (t - full);
     }
 
     static When when(Clip clip, int frame, Move from) {

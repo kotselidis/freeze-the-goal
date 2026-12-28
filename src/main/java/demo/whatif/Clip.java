@@ -117,8 +117,15 @@ final class Clip {
             all.set(b + 1, (float) ball(1, f));
             all.set(b + 2, (float) speed(data.ball[0], f));
             all.set(b + 3, (float) speed(data.ball[1], f));
-            all.set(b + 4, holder[f]);
-            all.set(b + 5, next[f]);
+            int i = 0;
+            while (i < passes.size() - 1 && f >= passes.get(i + 1).at) {
+                i++;
+            }
+            var pass = passes.get(i); // the last that has begun, or the first
+            boolean gone = f >= pass.at, flies = gone && pass.to >= 0 && f < pass.until;
+            all.set(b + 4, gone && pass.to >= 0 ? pass.to : pass.from);
+            all.set(b + 5, flies ? 1 : 0);
+            all.set(b + 6, flies ? 0 : (f - (gone ? pass.until : won)) / (float) RATE);
         }
         return all;
     }

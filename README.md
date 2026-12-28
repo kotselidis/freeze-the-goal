@@ -1,6 +1,6 @@
 # What If
 
-A goal from a real match, frozen in time. Drag a defender to another place, and the GPU plays a million possible futures of the attack to show whether that would have helped.
+A goal from a real match, frozen in time. Drag a defender to another place, and the GPU plays thousands of possible futures of the attack to show whether that might have helped.
 
 ![A defender is moved by four metres](media/fix.jpg)
 
@@ -24,37 +24,52 @@ When it is ready, open http://localhost:8300. Close the page and the server stop
 - Compare: how likely was a goal from this moment, and how likely is it now? And would he have been at the ball of the real attack?
 - Click a defender: the brighter a place around him, the fewer goals if he stands there.
 - **Find the best change** looks for the defender who helps most with at most four metres.
-- **Play one possible future** shows one of the million.
+- **Play one possible future** shows one of them.
 - Click the curve below to freeze another moment. **Space** plays and freezes, **← →** go through time.
 
 ## How it works
 
 1. The places of all 22 players and the ball come from the official position data, 25 times a second.
-2. [TornadoVM](https://www.tornadovm.org) runs the futures on the GPU, written in Java: each of 1,048,576 threads plays one, up to 9 seconds. The player on the ball passes, runs or shoots; the others run free, mark, press and cut out passes.
-3. Situations are compared with the same luck, so that a difference comes from the change and not from chance.
-4. [Quarkus](https://quarkus.io) serves the page.
+2. Small neural networks learned from six other matches how players run, and when the player on the ball keeps it, passes, loses it or shoots. [jitNN](https://github.com/beestream-ai/jitNN) trained them on the GPU. They have never seen this match.
+3. [TornadoVM](https://www.tornadovm.org) plays the futures on the GPU, written in Java: each thread plays one, up to 9 seconds, five steps a second.
+4. Situations are compared with the same luck, so that a difference comes from the change and not from chance.
+5. [Quarkus](https://quarkus.io) serves the page.
 
 The tests compare the GPU with the same futures in plain Java.
 
-## What it cannot do
-
-- The players in the futures are simple. How likely a shot is a goal is fitted to 130 shots in seven matches. How the players decide is fitted to the first half of another match, and to how often passes in six matches lead to a shot.
-- There are no high balls in the futures, no rebounds and no fouls, and it does not know what a player could see.
-- Use it to replay and discuss a goal, not as advice for a coach or a judgement of a player.
-
 ## How good are the chances?
 
-They were compared with six whole matches, at 3,009 moments with the ball in the other half. The positions in these matches were not used to fit the players, only how often their passes lead to a shot.
+The players learned from six matches and were tested on the seventh, for each of the seven: 3,529 moments with the ball in the other half.
 
-| | A shot within 9 seconds |
+| A shot within 9 seconds, without losing the ball | |
 |---|---|
-| The futures say | 10 % |
-| In reality, without losing the ball | 12 % |
-| In reality, also after winning it back | 14 % |
+| The futures say | 11 % |
+| In reality | 11 % |
 
-- On average that is close. But when the futures see much danger, they see too much: where they say 76 %, it was 41 %.
-- They are worse at telling dangerous moments from harmless ones than a simple rule that only knows where the ball is: 0.71 against 0.77, where 0.5 is guessing and 1 is perfect. The best of 1,500 other ways to play was also worse than the rule.
-- So it is not shown that moving a defender changes the real chance as the demo says. "Find the best change" finds the best change in the simulated futures only.
+| Telling dangerous moments from harmless ones (0.5 is guessing, 1 is perfect) | |
+|---|---|
+| The futures | 0.81 |
+| A simple rule that only knows where the ball is | 0.77 |
+| The futures, but with the defenders of another moment | 0.81 |
+
+- They are better than the simple rule, by more than chance. Where they see most danger, they see too much: they say 59 %, and it was 43 %.
+- The defenders clearly matter for what happens next. When a player really loses the ball, the players here give that a chance of 11.6 %; with the defenders of another moment 7.8 %; usually it is 4.9 %.
+- For a shot within 9 seconds, no difference could be shown. So a small change in the chances is an idea to discuss, not advice for a coach and not a judgement of a player.
+
+## What it cannot do
+
+- It cannot judge places where nobody ever stands. If you send defenders to the far corner, the answer makes no sense.
+- There are no high balls in the futures, no rebounds and no fouls. How well the goalkeeper stands does not change how likely a shot is a goal.
+
+## Train the players again
+
+The trained players are part of the demo. To train them yourself, download the matches (about 400 MB each) from the source below. Put the match information, the events and the positions of each match in a folder of its own, as `match.xml`, `events.xml` and `positions.xml`:
+
+```bash
+./train.sh folder
+```
+
+`./train.sh folder check` repeats the test above. With seven matches that took about five minutes on an M4 Pro.
 
 ## Data
 
