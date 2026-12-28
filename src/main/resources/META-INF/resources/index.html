@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What If</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<main>
+  <canvas id="pitch"></canvas>
+  <div id="time">
+    <button id="play" title="Space">Play</button>
+    <svg id="curve" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="Moment of the attack"></svg>
+  </div>
+</main>
+<aside>
+  <header><h1>What if he had stood there?</h1><p id="match"></p></header>
+  <section id="danger">
+    <p id="label">Chance of a goal from this moment</p>
+    <p id="numbers"><span id="was"></span><span id="arrow" hidden>→</span><b id="now"></b></p>
+    <p id="shots"></p>
+  </section>
+  <section id="told" aria-live="polite"></section>
+  <section id="do">
+    <button id="fix" class="main">Find the best change</button>
+    <button id="film">Play one possible future</button>
+    <button id="undo" disabled>Undo my changes</button>
+  </section>
+  <footer><p id="tech"></p><button id="real">Where the numbers come from</button></footer>
+</aside>
+<dialog id="about">
+  <h2 tabindex="-1" autofocus>Where the numbers come from</h2>
+  <dl>
+    <dt>What is measured</dt><dd>The places of all 22 players and the ball, 25 times a second. They are the official position data of the match, published for research and free for everybody.</dd>
+    <dt>What is computed</dt><dd>What could have happened next. The GPU plays 1,048,576 futures: everybody runs, the player on the ball passes, runs or shoots, and the defenders mark, press and cut out passes. Then it counts the goals.</dd>
+    <dt>How good the futures are</dt><dd>The players in them are simple. How likely a shot is a goal is fitted to 130 shots in seven matches, and how the players decide was adjusted by hand so that attacks end in a shot roughly as often as after 4,230 passes in these matches. "Find the best change" tries 10 defenders in up to 24 places each, up to 4 m away, but never closer than 2.5 m to the ball. Early in the attack the chances are probably too high. So compare two situations, and do not take a single percentage too seriously.</dd>
+    <dt>"He is at the ball"</dt><dd>This looks at the attack exactly as it was. The moved player needs 0.3 s to react, then speeds up with 6 m/s² to 7.8 m/s. If he had really stood there, the others would have played differently too.</dd>
+    <dt>Not in it</dt><dd>High balls in the futures, rebounds, fouls, tiredness, and what a player could see.</dd>
+  </dl>
+  <h2>Data</h2>
+  <p>M. Bassek, R. Rein, H. Weber, D. Memmert, <a href="https://doi.org/10.1038/s41597-025-04505-y">An integrated dataset of spatiotemporal and event data in elite soccer</a>, Scientific Data 12, 195 (2025). <a href="https://doi.org/10.6084/m9.figshare.28196177">Data</a> of the Deutsche Fußball Liga, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. A few seconds were cut out and turned so that the attack goes to the right.</p>
+  <p>This demo is not connected to any club, league or player.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script src="app.js"></script>
+</html>

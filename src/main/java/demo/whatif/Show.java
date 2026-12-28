@@ -1,0 +1,100 @@
+package demo.whatif;
+
+import demo.whatif.Lab.Chance;
+import demo.whatif.Lab.Move;
+import io.quarkus.runtime.ShutdownEvent;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.enterprise.event.Observes;
+import jakarta.inject.Singleton;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.logging.Logger;
+
+/** Holds the moment of the match and the GPU. Only one thread talks to it. */
+@Singleton
+public class Show {
+
+    private static final Logger LOG = Logger.getLogger("Futures");
+    static final int EVERY = 5, FAR = 8; // frames between two points of the curve; m around a player
+
+    @ConfigProperty(name = "quarkus.http.port")
+    int port;
+
+    /** The match, for the page. @param grew how the danger grew, from frame won, every so many frames */
+    public record Match(Clip.Data data, int frames, int won, int goal, int[] holder, List<Clip.Pass> passes, List<Chance> grew, int every, double grewMs, int futures, String gpu) {
+    }
+
+    /** @param was,now chances without and with the changes @param real,changed when a moved player is at the ball of the real attack, from his real place and from the new one */
+    public record Chances(Chance was, Chance now, List<Reach.When> real, List<Reach.When> changed, double ms) {
+    }
+
+    public record Places(int who, List<Lab.Place> places, double ms) {
+    }
+
+    private final ExecutorService one = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("gpu").factory());
+    private volatile String trouble;
+    private volatile Match match;
+    private Lab lab;
+
+    void start(@Observes StartupEvent event) {
+        one.submit(() -> {
+            try {
+                var clip = new Clip("koeln-bayern");
+                lab = new Lab(clip);
+                lab.grew(EVERY); // TornadoVM compiles the kernels now
+                var grew = lab.grew(EVERY);
+                match = new Match(clip.data, clip.frames, clip.won, clip.goal, clip.holder, clip.passes, grew, EVERY, lab.ms, Lab.FUTURES, lab.gpu());
+                LOG.infof("Ready: http://localhost:%d", port);
+            } catch (Throwable e) {
+                trouble = "The GPU does not work: " + e.getMessage();
+                LOG.error(trouble, e);
+            }
+        });
+    }
+
+    Match match() {
+        return match;
+    }
+
+    String doing() {
+        return trouble == null ? "Starting" : trouble;
+    }
+
+    Chances chances(int frame, List<Move> moves) throws Exception {
+        return run(() -> {
+            var both = lab.compare(frame, moves);
+            var real = moves.stream().map(m -> Reach.when(lab.clip, frame, new Move(m.player(), lab.clip.x(m.player(), frame), lab.clip.y(m.player(), frame)))).toList();
+            return new Chances(both.get(0), both.get(1), real, moves.stream().map(m -> Reach.when(lab.clip, frame, m)).toList(), lab.ms);
+        });
+    }
+
+    Places places(int frame, List<Move> moves, int who) throws Exception {
+        return run(() -> new Places(who, lab.places(frame, moves, who, FAR), lab.ms));
+    }
+
+    Lab.Fix fix(int frame, List<Move> moves) throws Exception {
+        return run(() -> lab.best(frame, moves));
+    }
+
+    Lab.Film film(int frame, List<Move> moves, int sample) throws Exception {
+        return run(() -> lab.film(frame, moves, sample));
+    }
+
+    private <T> T run(Callable<T> task) throws Exception {
+        return one.submit(task).get();
+    }
+
+    void stop(@Observes ShutdownEvent event) throws InterruptedException {
+        one.submit(() -> {
+            if (lab != null) {
+                lab.close();
+            }
+        });
+        one.shutdown();
+        one.awaitTermination(5, TimeUnit.SECONDS);
+    }
+}
